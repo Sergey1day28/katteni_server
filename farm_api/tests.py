@@ -115,6 +115,20 @@ class ApiV1Tests(TestCase):
         self.assertEqual(note.channel, 'auto_buy')
         self.assertEqual(note.state, NotifyOutbox.STATE_SENT)
 
+    def test_notify_auto_buy_без_отправки_это_ошибка(self):
+        with patch('farm_core.bot_api.send_auto_buy', return_value=False):
+            response = self._post('notify', {
+                'email': 'a@b.com',
+                'channel': 'auto_buy',
+                'text': 'тест Telegram',
+                'dedup_key': 'tg-fail-a@b.com',
+            })
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertFalse(body['ok'])
+        self.assertEqual(body['error']['code'], 'telegram_failed')
+        self.assertIn('Telegram', body['error']['message'])
+
     def test_credentials_отдаёт_email(self):
         start_folder(self.folder, worker=self.worker)
         RunEntry.objects.filter(email='a@b.com').update(state=RunEntry.STATE_QUEUED)

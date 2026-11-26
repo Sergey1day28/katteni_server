@@ -99,6 +99,24 @@ def remove_market_row(filter_id):
     return 'Фильтр «%s» удалён' % title
 
 
+def template_catalog():
+    rows = []
+    templates = SbcTemplate.objects.order_by('name').prefetch_related('set_items__sbc_set')
+    for template in templates:
+        rows.append({
+            'template': template,
+            'sets': [link.sbc_set for link in template.set_items.all()],
+        })
+    return rows
+
+
+def selected_template(template_id):
+    template = SbcTemplate.objects.filter(id=_pk(template_id)).first()
+    if template is None:
+        return None
+    return {'template': template, 'view': _template_view(template)}
+
+
 def selected_sbc(set_id, tile_id):
     sbc_set = SbcSet.objects.filter(id=_pk(set_id)).first()
     if sbc_set is None:
@@ -109,12 +127,149 @@ def selected_sbc(set_id, tile_id):
         if _pk(tile_id) is not None and row.template_id == _pk(tile_id):
             chosen = row
     view = _tile_view(chosen) if chosen else None
+    inside = [row.template_id for row in rows]
     return {
         'set': sbc_set,
         'rows': rows,
+        'priority_rows': [row for row in rows if row.priority],
+        'regular_rows': [row for row in rows if not row.priority],
         'item': chosen,
         'view': view,
+        'outside': list(SbcTemplate.objects.exclude(id__in=inside).order_by('name')),
     }
+
+
+def rename_sbc_set(set_id, name):
+    sbc_set = SbcSet.objects.filter(id=_pk(set_id)).first()
+    if sbc_set is None:
+        return 'Набор не найден'
+    cleaned = (name or '').strip()
+    if not cleaned:
+        return 'Нужно имя набора'
+    if SbcSet.objects.filter(name=cleaned).exclude(id=sbc_set.id).exists():
+        return 'Набор «%s» уже есть' % cleaned
+    if sbc_set.name == cleaned:
+        return 'Набор «%s» без изменений' % cleaned
+    previous = sbc_set.name
+    sbc_set.name = cleaned
+    sbc_set.save(update_fields=['name', 'updated_at'])
+    logger.info('Набор СБЧ «%s» переименован в «%s»', previous, cleaned)
+    return 'Набор переименован в «%s»' % cleaned
+
+
+def delete_sbc_set(set_id):
+    sbc_set = SbcSet.objects.filter(id=_pk(set_id)).first()
+    if sbc_set is None:
+        return 'Набор не найден'
+    name = sbc_set.name
+    sbc_set.delete()
+    logger.info('Набор СБЧ «%s» удалён', name)
+    return 'Набор «%s» удалён' % name
+
+
+def add_templates_to_set(set_id, template_ids, priority):
+    ids = []
+    for value in template_ids or []:
+        parsed = _pk(value)
+        if parsed is not None and parsed not in ids:
+            ids.append(parsed)
+    if not ids:
+        return 'Ничего не выбрано'
+    sbc_set = SbcSet.objects.filter(id=_pk(set_id)).first()
+    if sbc_set is None:
+        return 'Выберите набор'
+    added = 0
+    for template_id in ids:
+        existed = SbcSetItem.objects.filter(sbc_set=sbc_set, template_id=template_id).exists()
+        add_template_to_set(sbc_set.id, template_id, priority)
+        if not existed and SbcSetItem.objects.filter(sbc_set=sbc_set, template_id=template_id).exists():
+            added += 1
+    if added == 0:
+        return 'В набор «%s» нечего добавлять' % sbc_set.name
+    logger.info('В набор «%s» добавлено шаблонов: %s', sbc_set.name, added)
+    return 'В набор «%s» добавлено %s' % (sbc_set.name, added)
+
+
+def create_sbc_set(name):
+    cleaned = (name or '').strip()
+    if not cleaned:
+        return 'Нужно имя набора', None
+    if SbcSet.objects.filter(name=cleaned).exists():
+        return 'Набор «%s» уже есть' % cleaned, None
+    created = SbcSet.objects.create(name=cleaned)
+    logger.info('Создан набор СБЧ «%s»', cleaned)
+    return 'Набор «%s» создан' % cleaned, created
+
+
+def add_template_to_set(set_id, template_id, priority):
+    sbc_set = SbcSet.objects.filter(id=_pk(set_id)).first()
+    template = SbcTemplate.objects.filter(id=_pk(template_id)).first()
+    if sbc_set is None or template is None:
+        return 'Набор или шаблон не найдены'
+    flag = priority in (True, '1', 1)
+    link = SbcSetItem.objects.filter(sbc_set=sbc_set, template=template).first()
+    if link is not None:
+        if link.priority == flag:
+            return 'Шаблон «%s» уже в наборе «%s»' % (template.name, sbc_set.name)
+        link.priority = flag
+        link.save(update_fields=['priority'])
+        _bump_set(sbc_set)
+        logger.info(
+            'Приоритет шаблона «%s» в наборе «%s»: %s',
+            template.name,
+            sbc_set.name,
+            flag,
+        )
+        return 'Приоритет шаблона «%s» в наборе «%s» обновлён' % (template.name, sbc_set.name)
+    last = sbc_set.items.order_by('-position').values_list('position', flat=True).first()
+    SbcSetItem.objects.create(
+        sbc_set=sbc_set,
+        template=template,
+        priority=flag,
+        position=0 if last is None else last + 1,
+    )
+    _bump_set(sbc_set)
+    logger.info(
+        'Шаблон «%s» добавлен в набор «%s», приоритет %s',
+        template.name,
+        sbc_set.name,
+        flag,
+    )
+    return 'Шаблон «%s» добавлен в набор «%s»' % (template.name, sbc_set.name)
+
+
+def remove_template_from_set(set_id, template_id):
+    sbc_set = SbcSet.objects.filter(id=_pk(set_id)).first()
+    template = SbcTemplate.objects.filter(id=_pk(template_id)).first()
+    if sbc_set is None or template is None:
+        return 'Набор или шаблон не найдены'
+    link = SbcSetItem.objects.filter(sbc_set=sbc_set, template=template).first()
+    if link is None:
+        return 'Шаблона «%s» нет в наборе «%s»' % (template.name, sbc_set.name)
+    link.delete()
+    _bump_set(sbc_set)
+    logger.info('Шаблон «%s» убран из набора «%s»', template.name, sbc_set.name)
+    return 'Шаблон «%s» убран из набора «%s»' % (template.name, sbc_set.name)
+
+
+def save_template(template_id, post, updated_by):
+    template = SbcTemplate.objects.filter(id=_pk(template_id)).first()
+    if template is None:
+        return 'Шаблон не найден'
+    applied = _apply_template_post(template, post)
+    if applied is None:
+        return 'В шаблоне нет данных для правки'
+    stored = _store_template_body(template, applied, updated_by)
+    priority_note = _store_template_priority(template, post.get('priority') == '1')
+    if not stored and priority_note is None:
+        return 'Шаблон «%s» без изменений' % template.name
+    if stored:
+        logger.info('Шаблон СБЧ «%s» обновлён, версия %s', template.name, template.version)
+    if priority_note and stored:
+        return 'Шаблон «%s» сохранён. %s' % (template.name, priority_note)
+    if priority_note:
+        return priority_note
+    return 'Шаблон «%s» сохранён' % template.name
 
 
 def save_sbc_tile(set_id, template_id, post, updated_by):
@@ -125,67 +280,22 @@ def save_sbc_tile(set_id, template_id, post, updated_by):
     link = SbcSetItem.objects.filter(sbc_set=sbc_set, template=template).first()
     if link is None:
         return 'Плитки нет в этом наборе'
-    payload = json.loads(json.dumps(template.payload or {}))
-    data = _sbc_data(payload)
-    if data is None:
+    applied = _apply_template_post(template, post)
+    if applied is None:
         return 'В плитке нет данных для правки'
-    for key, _label in SBC_FLAGS:
-        data[key] = post.get(key) == '1'
-    data['maxRatingForSolver'] = _int(post.get('maxRatingForSolver'), 0, 0, 99)
-    player = data.get('kind') == PLAYER_SET_KIND
-    current_times = data.get('timesPerDay')
-    if current_times is None:
-        current_times = template.times_per_day or 3
-    times = _int(post.get('timesPerDay'), current_times, 0, 99)
-    if player:
-        data['timesPerDay'] = times
-    filters = data.get('filters')
-    if isinstance(filters, list):
-        count = _int(post.get('slot_count'), len(filters), 0, 50)
-        for index in range(min(count, len(filters))):
-            slot = filters[index]
-            if not isinstance(slot, dict):
-                continue
-            rating = slot.get('rating')
-            if not isinstance(rating, dict):
-                rating = {}
-                slot['rating'] = rating
-            rating['min'] = _int(post.get('min-%s' % index), rating.get('min') or 0, 0, 100)
-            rating['max'] = _int(post.get('max-%s' % index), rating.get('max') or 100, 0, 100)
-            if player:
-                slot['count'] = _int(post.get('count-%s' % index), slot.get('count') or 1, 0, 23)
-            else:
-                slot['futBinPercent'] = _int(
-                    post.get('percent-%s' % index),
-                    slot.get('futBinPercent') or 100,
-                    0,
-                    100,
-                )
-    payload_changed = payload != json.loads(json.dumps(template.payload or {}))
+    stored = _store_template_body(template, applied, updated_by)
     priority = post.get('priority') == '1'
     priority_changed = link.priority != priority
-    if payload_changed:
-        template.payload = payload
-        template.version += 1
-        template.updated_by = updated_by
-        update = ['payload', 'version', 'updated_by', 'updated_at']
-        if player:
-            template.times_per_day = times
-            update.append('times_per_day')
-        template.save(update_fields=update)
-        _bump_sets_with_template(template)
-        logger.info('Плитка СБЧ «%s» обновлена, версия %s', template.name, template.version)
-    elif player and template.times_per_day != times:
-        template.times_per_day = times
-        template.save(update_fields=['times_per_day', 'updated_at'])
     if priority_changed:
         link.priority = priority
         link.save(update_fields=['priority'])
-        if not payload_changed:
+        if not stored:
             _bump_set(sbc_set)
         logger.info('Приоритет плитки «%s» в наборе «%s»: %s', template.name, sbc_set.name, priority)
-    if not payload_changed and not priority_changed:
+    if not stored and not priority_changed:
         return 'Плитка «%s» без изменений' % template.name
+    if stored:
+        logger.info('Плитка СБЧ «%s» обновлена, версия %s', template.name, template.version)
     return 'Плитка «%s» сохранена' % template.name
 
 
@@ -238,8 +348,104 @@ def _json_object(raw):
     return parsed if isinstance(parsed, dict) else {}
 
 
+def _apply_template_post(template, post):
+    payload = json.loads(json.dumps(template.payload or {}))
+    data = _sbc_data(payload)
+    if data is None:
+        return None
+    for key, _label in SBC_FLAGS:
+        data[key] = post.get(key) == '1'
+    data['maxRatingForSolver'] = _int(post.get('maxRatingForSolver'), 0, 0, 99)
+    player = data.get('kind') == PLAYER_SET_KIND
+    current_times = data.get('timesPerDay')
+    if current_times is None:
+        current_times = template.times_per_day or 3
+    times = _int(post.get('timesPerDay'), current_times, 0, 99)
+    if player:
+        data['timesPerDay'] = times
+    filters = data.get('filters')
+    if isinstance(filters, list):
+        count = _int(post.get('slot_count'), len(filters), 0, 50)
+        for index in range(min(count, len(filters))):
+            slot = filters[index]
+            if not isinstance(slot, dict):
+                continue
+            rating = slot.get('rating')
+            if not isinstance(rating, dict):
+                rating = {}
+                slot['rating'] = rating
+            rating['min'] = _int(post.get('min-%s' % index), rating.get('min') or 0, 0, 100)
+            rating['max'] = _int(post.get('max-%s' % index), rating.get('max') or 100, 0, 100)
+            if player:
+                slot['count'] = _int(post.get('count-%s' % index), slot.get('count') or 1, 0, 23)
+            else:
+                slot['futBinPercent'] = _int(
+                    post.get('percent-%s' % index),
+                    slot.get('futBinPercent') or 100,
+                    0,
+                    100,
+                )
+    changed = payload != json.loads(json.dumps(template.payload or {}))
+    return {
+        'payload': payload,
+        'changed': changed,
+        'player': player,
+        'times': times,
+    }
+
+
+def _store_template_priority(template, priority):
+    links = list(template.set_items.select_related('sbc_set'))
+    if not links:
+        if priority:
+            return 'Приоритет не записан: шаблон ни в одном наборе'
+        return None
+    changed = False
+    for link in links:
+        if link.priority == priority:
+            continue
+        link.priority = priority
+        link.save(update_fields=['priority'])
+        _bump_set(link.sbc_set)
+        logger.info(
+            'Приоритет шаблона «%s» в наборе «%s»: %s',
+            template.name,
+            link.sbc_set.name,
+            priority,
+        )
+        changed = True
+    if not changed:
+        return None
+    return 'Приоритет записан во все наборы шаблона «%s»' % template.name
+
+
+def _store_template_body(template, applied, updated_by):
+    if applied['changed']:
+        template.payload = applied['payload']
+        template.version += 1
+        template.updated_by = updated_by
+        update = ['payload', 'version', 'updated_by', 'updated_at']
+        if applied['player']:
+            template.times_per_day = applied['times']
+            update.append('times_per_day')
+        template.save(update_fields=update)
+        _bump_sets_with_template(template)
+        return True
+    if applied['player'] and template.times_per_day != applied['times']:
+        template.times_per_day = applied['times']
+        template.save(update_fields=['times_per_day', 'updated_at'])
+        return True
+    return False
+
+
 def _tile_view(link):
-    data = _sbc_data(link.template.payload) or {}
+    view = _template_view(link.template, exclude_set_id=link.sbc_set_id)
+    view['priority'] = link.priority
+    return view
+
+
+def _template_view(template, exclude_set_id=None):
+    data = _sbc_data(template.payload) or {}
     filters = data.get('filters') if isinstance(data.get('filters'), list) else []
     player = data.get('kind') == PLAYER_SET_KIND
     slots = []
@@ -256,28 +462,29 @@ def _tile_view(link):
             'percent': _int(slot.get('futBinPercent'), 100, 0, 100),
             'count': _int(slot.get('count'), 1, 0, 23),
         })
-    also = list(
-        SbcSet.objects.filter(items__template=link.template)
-        .exclude(id=link.sbc_set_id)
-        .order_by('name')
-        .values_list('name', flat=True)
-    )
+    also_query = SbcSet.objects.filter(items__template=template)
+    if exclude_set_id is not None:
+        also_query = also_query.exclude(id=exclude_set_id)
+    also = list(also_query.order_by('name').values_list('name', flat=True))
+    memberships = list(template.set_items.all())
+    flags = [link.priority for link in memberships]
     return {
-        'name': link.template.name,
+        'name': template.name,
         'player': player,
         'slots': slots,
         'flags': [
             {'key': key, 'label': label, 'checked': _flag(data.get(key), False)}
             for key, label in SBC_FLAGS
         ],
+        'priority_mixed': any(flags) and not all(flags),
         'max_rating': _int(data.get('maxRatingForSolver'), 0, 0, 99),
         'times_per_day': _int(
-            data.get('timesPerDay') if data.get('timesPerDay') is not None else link.template.times_per_day,
+            data.get('timesPerDay') if data.get('timesPerDay') is not None else template.times_per_day,
             3,
             0,
             99,
         ),
-        'priority': link.priority,
+        'priority': bool(flags) and all(flags),
         'also': also,
         'slot_count': len(filters),
     }

@@ -69,6 +69,17 @@
       padding: 16px 18px;
       margin: 0 0 18px;
     }
+    .sbc-split {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin: 0 0 16px;
+    }
+    .sbc-split .card { margin: 0; }
+    .sbc-split h3 { margin: 0 0 10px; }
+    @media (max-width: 800px) {
+      .sbc-split { grid-template-columns: 1fr; }
+    }
     .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 16px; }
     .table-wrap { overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); margin: 0 0 18px; }
     table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }

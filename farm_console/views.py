@@ -14,13 +14,22 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from farm_core.agent_queue import enqueue_close, enqueue_open, enqueue_stop_chrome
 from farm_core.catalog_forms import (
+    add_template_to_set,
+    add_templates_to_set,
+    create_sbc_set,
+    delete_sbc_set,
     market_row_view,
     remove_market_row,
+    remove_template_from_set,
+    rename_sbc_set,
     save_market_row,
     save_sbc_tile,
     save_snipe_form,
+    save_template,
     selected_sbc,
+    selected_template,
     snipe_form_values,
+    template_catalog,
 )
 from farm_core.circle import continue_folder, start_folder, stop_run, sync_active_run
 from farm_core.folder_filter import (
@@ -65,7 +74,7 @@ from farm_core.models import (
     SnipeSettingsDoc,
     Worker,
 )
-from farm_core.sbc import attach_week_sbc, clear_assignment, clear_set_assignments
+from farm_core.sbc import attach_folder_sets, attach_week_sbc, clear_assignment, clear_set_assignments
 from farm_core.workers import ensure_configured_worker
 from farm_site.settings import LOCAL_SETTINGS_PATH, load_local_settings
 
@@ -546,6 +555,7 @@ def account_page(request, account_id):
         account=account,
         state=SbcAssignment.STATE_ACTIVE,
     ).select_related('sbc_set').first()
+    attach_folder_sets([account])
     today = timezone.localdate()
     days = [today - timedelta(days=offset) for offset in range(7)]
     week_rows = [_account_day(account, day) for day in days]
@@ -559,6 +569,7 @@ def account_page(request, account_id):
     return render(request, 'farm_console/account.html', {
         'account': account,
         'assignment': assignment,
+        'folder_sets': account.folder_sets,
         'week_rows': week_rows,
         'today': today,
         'message': message,
@@ -599,6 +610,7 @@ def import_page(request):
 @require_http_methods(['GET', 'POST'])
 def filters_page(request):
     message = ''
+    created_set_id = None
     if request.method == 'POST':
         action = request.POST.get('action')
         if action == 'attach_set':
@@ -630,14 +642,60 @@ def filters_page(request):
                 request.POST,
                 request.user.username,
             )
+        elif action == 'save_template':
+            message = save_template(
+                request.POST.get('template_id'),
+                request.POST,
+                request.user.username,
+            )
+        elif action == 'create_set':
+            message, created = create_sbc_set(request.POST.get('name'))
+            if created is not None:
+                created_set_id = str(created.id)
+        elif action == 'add_to_set':
+            message = add_template_to_set(
+                request.POST.get('set_id'),
+                request.POST.get('template_id'),
+                request.POST.get('priority'),
+            )
+        elif action == 'remove_from_set':
+            message = remove_template_from_set(
+                request.POST.get('set_id'),
+                request.POST.get('template_id'),
+            )
+        elif action == 'add_selected':
+            message = add_templates_to_set(
+                request.POST.get('set_id'),
+                request.POST.getlist('template_id'),
+                request.POST.get('priority'),
+            )
+        elif action == 'rename_set':
+            message = rename_sbc_set(request.POST.get('set_id'), request.POST.get('name'))
+        elif action == 'delete_set':
+            message = delete_sbc_set(request.POST.get('set_id'))
     listing, _created = MarketFilterList.objects.get_or_create(pk=1, defaults={'version': 1})
     market_items = list(MarketFilter.objects.order_by('position', 'title'))
-    if request.method == 'POST' and request.POST.get('action') == 'save_sbc':
+    action = request.POST.get('action') if request.method == 'POST' else ''
+    if action == 'save_sbc':
         set_id = request.POST.get('set_id')
         tile_id = request.POST.get('template_id')
+        loose_id = None
+    elif action == 'save_template':
+        set_id = None
+        tile_id = None
+        loose_id = request.POST.get('template_id')
+    elif action in ('add_to_set', 'remove_from_set', 'add_selected', 'rename_set'):
+        set_id = request.POST.get('set_id')
+        tile_id = None
+        loose_id = None
+    elif action == 'create_set':
+        set_id = created_set_id
+        tile_id = None
+        loose_id = None
     else:
         set_id = request.GET.get('set')
         tile_id = request.GET.get('tile')
+        loose_id = request.GET.get('template')
     snipe = SnipeSettingsDoc.current()
     sets = []
     for sbc_set in SbcSet.objects.order_by('name'):
@@ -662,7 +720,9 @@ def filters_page(request):
         ),
         'snipe': snipe,
         'snipe_form': snipe_form_values(snipe.payload if snipe else ''),
+        'templates': template_catalog(),
         'editor': selected_sbc(set_id, tile_id),
+        'template_editor': selected_template(loose_id),
         'message': message,
     })
 

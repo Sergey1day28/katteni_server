@@ -15,13 +15,17 @@
     <td><a href="{% url 'farm-account' account.id %}">{% include "farm_console/account_status.html" %}</a></td>
     <td>{{ account.balance|intcomma }}</td>
     <td>
+      {% if account.folder_sets %}
+        {% for folder in account.folder_sets %}{{ folder.sbc_set.name }} ({{ folder.name }}){% if not forloop.last %}, {% endif %}{% endfor %}
+        {% if not account.sbc_set_name %} · на аккаунте ещё нет{% endif %}
+      {% endif %}
       {% if account.sbc_set_name %}
         {{ account.sbc_set_name }}
         · попыток {{ account.sbc_tried }}
         {% if account.sbc_collected %} · сданы: {{ account.sbc_collected|join:", " }}{% endif %}
         {% if account.sbc_failed %} · не сданы: <span class="warn">{{ account.sbc_failed|join:", " }}</span>{% endif %}
         {% if not account.sbc_tried %} · попыток не было{% endif %}
-      {% else %}
+      {% elif not account.folder_sets %}
         набор не назначен
       {% endif %}
     </td>

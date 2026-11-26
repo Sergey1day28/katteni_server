@@ -316,20 +316,65 @@ class CircleTests(TestCase):
             AgentCommand.objects.filter(action=AgentCommand.ACTION_STOP).exists()
         )
 
-    def test_назначить_сбч_вешает_общий_набор(self):
-        common = SbcSet.objects.create(name='общие', common=True)
+    def test_назначить_сбч_вешает_набор_папки(self):
+        own = SbcSet.objects.create(name='свои')
+        SbcSet.objects.create(name='общие', common=True)
+        self.folder.sbc_set = own
+        self.folder.save(update_fields=['sbc_set'])
         start_folder(self.folder, worker=self.worker, assign_sbc=True)
-        assigned = SbcAssignment.objects.filter(
+        for account in (self.left, self.right):
+            assigned = SbcAssignment.objects.get(
+                account=account,
+                state=SbcAssignment.STATE_ACTIVE,
+            )
+            self.assertEqual(assigned.sbc_set_id, own.id)
+
+    def test_без_набора_папки_сбч_не_назначает(self):
+        SbcSet.objects.create(name='общие', common=True)
+        start_folder(self.folder, worker=self.worker, assign_sbc=True)
+        self.assertFalse(
+            SbcAssignment.objects.filter(state=SbcAssignment.STATE_ACTIVE).exists()
+        )
+
+    def test_незавершённый_набор_не_меняется_при_старте(self):
+        old = SbcSet.objects.create(name='старый')
+        assign_set(self.left, old)
+        SbcSet.objects.create(name='общие', common=True)
+        own = SbcSet.objects.create(name='папки')
+        self.folder.sbc_set = own
+        self.folder.save(update_fields=['sbc_set'])
+        start_folder(self.folder, worker=self.worker, assign_sbc=True)
+        left = SbcAssignment.objects.get(
             account=self.left,
             state=SbcAssignment.STATE_ACTIVE,
-        ).first()
-        self.assertIsNotNone(assigned)
-        self.assertEqual(assigned.sbc_set_id, common.id)
+        )
+        right = SbcAssignment.objects.get(
+            account=self.right,
+            state=SbcAssignment.STATE_ACTIVE,
+        )
+        self.assertEqual(left.sbc_set_id, old.id)
+        self.assertEqual(right.sbc_set_id, own.id)
+
+    def test_конец_круга_не_снимает_набор(self):
+        own = SbcSet.objects.create(name='свои')
+        self.folder.sbc_set = own
+        self.folder.save(update_fields=['sbc_set'])
+        self.folder.open_at_a_time = 2
+        self.folder.save(update_fields=['open_at_a_time'])
+        start_folder(self.folder, worker=self.worker, assign_sbc=True)
+        finish_entry('a@b.com')
+        finish_entry('c@d.com')
+        run = FolderRun.objects.get(folder=self.folder)
+        self.assertEqual(run.state, FolderRun.STATE_FINISHED)
+        self.assertEqual(
+            SbcAssignment.objects.filter(state=SbcAssignment.STATE_ACTIVE).count(),
+            2,
+        )
 
     def test_старт_по_расписанию_берёт_правило_скрипта(self):
         source = SbcSet.objects.create(name='набор')
         assign_set(self.left, source)
-        common = SbcSet.objects.create(name='общие', common=True)
+        SbcSet.objects.create(name='общие', common=True)
         schedule = Schedule.objects.create(
             name='утро',
             folder=self.folder,
@@ -345,7 +390,7 @@ class CircleTests(TestCase):
             account=self.left,
             state=SbcAssignment.STATE_ACTIVE,
         )
-        self.assertEqual(assigned.sbc_set_id, common.id)
+        self.assertEqual(assigned.sbc_set_id, source.id)
         self.assertFalse(
             SbcAssignment.objects.filter(
                 account=self.right,

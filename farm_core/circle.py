@@ -17,7 +17,7 @@ from farm_core.models import (
     RunEntry,
     SbcAssignment,
 )
-from farm_core.sbc import assign_set, default_sbc_set
+from farm_core.sbc import assign_set
 from farm_core.workers import ensure_configured_worker
 
 logger = logging.getLogger(__name__)
@@ -72,6 +72,7 @@ def start_folder(
             schedule=schedule,
         )
         entries = []
+        started = []
         for index, account in enumerate(_ordered(ready, folder.order)):
             entries.append(
                 RunEntry.objects.create(
@@ -82,10 +83,9 @@ def start_folder(
                     state=RunEntry.STATE_WAITING,
                 )
             )
-            if spread_sbc:
-                sbc_set = default_sbc_set()
-                if sbc_set is not None:
-                    assign_set(account, sbc_set, run=run)
+            started.append(account)
+        if spread_sbc:
+            _assign_sbc(run, started)
         if kill_chrome:
             enqueue_stop_chrome(worker, run=run)
         opened = _queue_next(run, worker, folder.open_at_a_time)
@@ -153,18 +153,27 @@ def _apply_run_settings(run, folder):
 
 
 def _assign_sbc(run, accounts):
-    sbc_set = default_sbc_set()
+    folder = run.folder
+    sbc_set = folder.sbc_set
     if sbc_set is None:
+        logger.info('Папка %s без набора СБЧ, не назначаю', folder.name)
         return
     for account in accounts:
         if account is None:
             continue
-        if SbcAssignment.objects.filter(
+        active = SbcAssignment.objects.filter(
             account=account,
             state=SbcAssignment.STATE_ACTIVE,
-        ).exists():
+        ).select_related('sbc_set').first()
+        if active is not None:
+            logger.info(
+                'Аккаунт %s уже с набором СБЧ «%s», не меняю',
+                account.email,
+                active.sbc_set.name,
+            )
             continue
         assign_set(account, sbc_set, run=run)
+        logger.info('Аккаунту %s назначен набор «%s»', account.email, sbc_set.name)
 
 
 def stop_run(run):

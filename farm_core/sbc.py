@@ -3,7 +3,7 @@ from datetime import timedelta
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from farm_core.models import SbcAssignment, SbcAttempt, SbcSet
+from farm_core.models import FolderMember, SbcAssignment, SbcAttempt
 
 
 def clear_assignment(account):
@@ -20,10 +20,6 @@ def clear_set_assignments(sbc_set):
         sbc_set=sbc_set,
         state=SbcAssignment.STATE_ACTIVE,
     ).update(state=SbcAssignment.STATE_FINISHED, finished_at=now)
-
-
-def default_sbc_set():
-    return SbcSet.objects.filter(common=True).first() or SbcSet.objects.order_by('id').first()
 
 
 def assign_set(account, sbc_set, run=None):
@@ -105,4 +101,20 @@ def attach_week_sbc(accounts, now=None):
         account.sbc_tried = tried.get(account.id, 0)
         account.sbc_collected = collected.get(account.id, [])
         account.sbc_failed = failed.get(account.id, [])
+    attach_folder_sets(accounts)
+    return accounts
+
+
+def attach_folder_sets(accounts):
+    ids = [account.id for account in accounts]
+    grouped = {}
+    members = (
+        FolderMember.objects.filter(account_id__in=ids, folder__sbc_set__isnull=False)
+        .select_related('folder', 'folder__sbc_set')
+        .order_by('folder__name')
+    )
+    for member in members:
+        grouped.setdefault(member.account_id, []).append(member.folder)
+    for account in accounts:
+        account.folder_sets = grouped.get(account.id, [])
     return accounts

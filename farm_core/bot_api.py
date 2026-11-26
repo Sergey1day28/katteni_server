@@ -287,6 +287,44 @@ def sbc_sets(_body):
     return {'items': items}
 
 
+def _sbc_data(payload):
+    if not isinstance(payload, dict):
+        return None
+    sbc = payload.get('sbc')
+    if isinstance(sbc, dict) and isinstance(sbc.get('data'), dict):
+        return sbc['data']
+    if isinstance(payload.get('data'), dict):
+        return payload['data']
+    return None
+
+
+def _priority_in_payload(payload):
+    data = _sbc_data(payload)
+    if not isinstance(data, dict) or 'priority' not in data:
+        return None
+    return data.get('priority') in (True, 1, '1')
+
+
+def _apply_payload_priority(template, priority):
+    bumped = set()
+    links = template.set_items.select_related('sbc_set')
+    for link in links:
+        if link.priority == priority:
+            continue
+        link.priority = priority
+        link.save(update_fields=['priority'])
+        if link.sbc_set_id not in bumped:
+            link.sbc_set.version += 1
+            link.sbc_set.save(update_fields=['version', 'updated_at'])
+            bumped.add(link.sbc_set_id)
+        logging.info(
+            'С бота «%s» в наборе «%s»: %s',
+            template.name,
+            link.sbc_set.name,
+            'приоритет' if priority else 'не приоритет',
+        )
+
+
 def sbc_save(body):
     saved = []
     conflicts = []
@@ -306,14 +344,18 @@ def sbc_save(body):
             defaults={'payload': payload, 'version': (template.version + 1) if template else 1},
         )
         saved.append({'name': name, 'version': template.version})
+        logging.info('С бота записан шаблон СБЧ «%s», версия %s', template.name, template.version)
+        from_payload = _priority_in_payload(payload)
         if sbc_set:
             SbcSetItem.objects.update_or_create(
                 sbc_set=sbc_set,
                 template=template,
-                defaults={'priority': priority},
+                defaults={'priority': from_payload if from_payload is not None else priority},
             )
             sbc_set.version += 1
             sbc_set.save(update_fields=['version', 'updated_at'])
+        if from_payload is not None:
+            _apply_payload_priority(template, from_payload)
     return {'saved': saved, 'conflicts': conflicts}
 
 
@@ -402,6 +444,8 @@ def notify(body):
     )
     if channel == 'auto_buy':
         _deliver_auto_buy(outbox, text)
+        if outbox.state != NotifyOutbox.STATE_SENT:
+            raise ApiError('telegram_failed', 'Telegram не принял сообщение')
     return {'queued': True}
 
 

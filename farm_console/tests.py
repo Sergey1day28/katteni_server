@@ -751,6 +751,241 @@ class ConsoleTests(TestCase):
         self.assertTrue(item['priority'])
         self.assertEqual(item['payload']['sbc']['data']['filters'][0]['rating']['min'], 81)
 
+    def test_бот_присылает_приоритет_и_настройки(self):
+        payload = {
+            'sbc': {
+                'name': 'Gold',
+                'data': {
+                    'filters': [{
+                        'name': 'ST',
+                        'ruName': 'Нап',
+                        'rating': {'min': 75, 'max': 83},
+                        'futBinPercent': 90,
+                    }],
+                    'onlyPlayerFromClub': False,
+                },
+            },
+        }
+        template = SbcTemplate.objects.create(name='Gold', payload=payload, version=1)
+        evening = SbcSet.objects.create(name='Вечер', version=1)
+        morning = SbcSet.objects.create(name='Утро', version=1)
+        SbcSetItem.objects.create(sbc_set=evening, template=template, priority=False, position=0)
+        SbcSetItem.objects.create(sbc_set=morning, template=template, priority=True, position=0)
+        sent = {
+            'sbc': {
+                'name': 'Gold',
+                'data': {
+                    'filters': [{
+                        'name': 'ST',
+                        'ruName': 'Нап',
+                        'rating': {'min': 88, 'max': 90},
+                        'futBinPercent': 80,
+                    }],
+                    'onlyPlayerFromClub': True,
+                    'solveIfMoreThan100Duplicates': True,
+                    'priority': True,
+                },
+            },
+        }
+        response = self._api('sbc/save', {'items': [{'name': 'Gold', 'payload': sent}]})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['data']['conflicts'], [])
+        template.refresh_from_db()
+        data = template.payload['sbc']['data']
+        self.assertEqual(data['filters'][0]['rating']['min'], 88)
+        self.assertTrue(data['onlyPlayerFromClub'])
+        self.assertTrue(SbcSetItem.objects.get(sbc_set=evening, template=template).priority)
+        self.assertTrue(SbcSetItem.objects.get(sbc_set=morning, template=template).priority)
+        page = self.client.get('/farm/filters/?set=%s&tile=%s' % (evening.id, template.id))
+        self.assertContains(page, 'value="88"')
+        self.assertContains(page, 'name="onlyPlayerFromClub" value="1" checked')
+        self.assertContains(page, 'name="solveIfMoreThan100Duplicates" value="1" checked')
+        body = page.content.decode('utf-8')
+        priority = body.split('<h3>Приоритет</h3>', 1)[1].split('<h3>Не приоритет</h3>', 1)[0]
+        self.assertIn('Gold', priority)
+        cleared = dict(sent)
+        cleared['sbc'] = dict(sent['sbc'])
+        cleared['sbc']['data'] = dict(sent['sbc']['data'])
+        cleared['sbc']['data']['priority'] = False
+        cleared['sbc']['data']['onlyPlayerFromClub'] = False
+        again = self._api('sbc/save', {'items': [{'name': 'Gold', 'payload': cleared}]})
+        self.assertEqual(again.json()['data']['conflicts'], [])
+        self.assertFalse(SbcSetItem.objects.get(sbc_set=evening, template=template).priority)
+        self.assertFalse(SbcSetItem.objects.get(sbc_set=morning, template=template).priority)
+        untouched = self._api('sbc/save', {'items': [{'name': 'Gold', 'payload': payload}]})
+        self.assertEqual(untouched.json()['data']['conflicts'], [])
+        self.assertFalse(SbcSetItem.objects.get(sbc_set=evening, template=template).priority)
+
+    def test_шаблон_без_набора_виден_и_правится(self):
+        payload = {
+            'sbc': {
+                'name': 'Gold',
+                'data': {
+                    'filters': [{
+                        'name': 'ST',
+                        'ruName': 'Нап',
+                        'rating': {'min': 75, 'max': 83},
+                        'futBinPercent': 90,
+                    }],
+                },
+            },
+        }
+        template = SbcTemplate.objects.create(name='Gold', payload=payload, version=1)
+        page = self.client.get('/farm/filters/')
+        self.assertContains(page, 'Gold')
+        self.assertContains(page, 'ни в одном наборе')
+        response = self.client.post('/farm/filters/', {
+            'action': 'save_template',
+            'template_id': str(template.id),
+            'slot_count': '1',
+            'min-0': '81',
+            'max-0': '84',
+            'percent-0': '90',
+            'maxRatingForSolver': '82',
+        })
+        self.assertContains(response, 'Шаблон «Gold» сохранён')
+        self.assertContains(response, 'value="81"')
+        template.refresh_from_db()
+        self.assertEqual(template.version, 2)
+        self.assertEqual(template.payload['sbc']['data']['filters'][0]['rating']['min'], 81)
+        self.assertEqual(template.payload['sbc']['data']['maxRatingForSolver'], 82)
+
+    def test_шаблон_собирается_в_набор_папки(self):
+        template = SbcTemplate.objects.create(name='Gold', payload={'sbc': {'data': {}}}, version=1)
+        folder = Folder.objects.create(name='Вечер', filter=default_filter())
+        created = self.client.post('/farm/filters/', {'action': 'create_set', 'name': 'Вечер'})
+        self.assertContains(created, 'Набор «Вечер» создан')
+        sbc_set = SbcSet.objects.get(name='Вечер')
+        added = self.client.post('/farm/filters/', {
+            'action': 'add_to_set',
+            'set_id': str(sbc_set.id),
+            'template_id': str(template.id),
+            'priority': '1',
+        })
+        self.assertContains(added, 'Шаблон «Gold» добавлен в набор «Вечер»')
+        body = added.content.decode('utf-8')
+        priority = body.split('<h3>Приоритет</h3>', 1)[1].split('<h3>Не приоритет</h3>', 1)[0]
+        self.assertIn('Gold', priority)
+        link = SbcSetItem.objects.get(sbc_set=sbc_set, template=template)
+        self.assertTrue(link.priority)
+        self.client.post('/farm/filters/', {
+            'action': 'attach_set',
+            'sbc_set_id': str(sbc_set.id),
+            'folder_id': str(folder.id),
+        })
+        folder.refresh_from_db()
+        self.assertEqual(folder.sbc_set_id, sbc_set.id)
+        removed = self.client.post('/farm/filters/', {
+            'action': 'remove_from_set',
+            'set_id': str(sbc_set.id),
+            'template_id': str(template.id),
+        })
+        self.assertContains(removed, 'Шаблон «Gold» убран из набора «Вечер»')
+        self.assertFalse(SbcSetItem.objects.filter(sbc_set=sbc_set, template=template).exists())
+        empty = self.client.post('/farm/filters/', {'action': 'create_set', 'name': '  '})
+        self.assertContains(empty, 'Нужно имя набора')
+        again = self.client.post('/farm/filters/', {'action': 'create_set', 'name': 'Вечер'})
+        self.assertContains(again, 'Набор «Вечер» уже есть')
+
+    def test_набор_переименовывается_и_удаляется(self):
+        sbc_set = SbcSet.objects.create(name='Вечер')
+        SbcSet.objects.create(name='Утро')
+        folder = Folder.objects.create(name='Ночь', filter=default_filter(), sbc_set=sbc_set)
+        renamed = self.client.post('/farm/filters/', {
+            'action': 'rename_set',
+            'set_id': str(sbc_set.id),
+            'name': 'Поздний',
+        })
+        self.assertContains(renamed, 'Набор переименован в «Поздний»')
+        sbc_set.refresh_from_db()
+        self.assertEqual(sbc_set.name, 'Поздний')
+        duplicate = self.client.post('/farm/filters/', {
+            'action': 'rename_set',
+            'set_id': str(sbc_set.id),
+            'name': 'Утро',
+        })
+        self.assertContains(duplicate, 'Набор «Утро» уже есть')
+        empty = self.client.post('/farm/filters/', {
+            'action': 'rename_set',
+            'set_id': str(sbc_set.id),
+            'name': '  ',
+        })
+        self.assertContains(empty, 'Нужно имя набора')
+        removed = self.client.post('/farm/filters/', {
+            'action': 'delete_set',
+            'set_id': str(sbc_set.id),
+        })
+        self.assertContains(removed, 'Набор «Поздний» удалён')
+        self.assertFalse(SbcSet.objects.filter(id=sbc_set.id).exists())
+        folder.refresh_from_db()
+        self.assertIsNone(folder.sbc_set_id)
+
+    def test_выбранные_шаблоны_попадают_в_набор(self):
+        gold = SbcTemplate.objects.create(name='Gold', payload={'sbc': {'data': {}}}, version=1)
+        silver = SbcTemplate.objects.create(name='Silver', payload={'sbc': {'data': {}}}, version=1)
+        sbc_set = SbcSet.objects.create(name='Вечер')
+        page = self.client.get('/farm/filters/')
+        self.assertContains(page, 'name="template_id"')
+        add_form = page.content.decode('utf-8').split('value="add_selected"', 1)[0].rsplit('<form', 1)[-1]
+        self.assertNotIn('name="priority"', add_form)
+        opened = self.client.get('/farm/filters/?set=%s' % sbc_set.id)
+        add_one = opened.content.decode('utf-8').split('value="add_to_set"', 1)[0].rsplit('<form', 1)[-1]
+        self.assertNotIn('name="priority"', add_one)
+        added = self.client.post('/farm/filters/', {
+            'action': 'add_selected',
+            'set_id': str(sbc_set.id),
+            'template_id': [str(gold.id), str(silver.id)],
+            'priority': '1',
+        })
+        self.assertContains(added, 'В набор «Вечер» добавлено 2')
+        self.assertTrue(SbcSetItem.objects.get(sbc_set=sbc_set, template=gold).priority)
+        self.assertTrue(SbcSetItem.objects.get(sbc_set=sbc_set, template=silver).priority)
+        self.assertContains(added, '<h3>Приоритет</h3>')
+        self.assertContains(added, '<h3>Не приоритет</h3>')
+        empty = self.client.post('/farm/filters/', {'action': 'add_selected', 'set_id': str(sbc_set.id)})
+        self.assertContains(empty, 'Ничего не выбрано')
+
+    def test_приоритет_стоит_после_100_дублей(self):
+        template = SbcTemplate.objects.create(name='Gold', payload={'sbc': {'data': {}}}, version=1)
+        sbc_set = SbcSet.objects.create(name='Вечер')
+        SbcSetItem.objects.create(sbc_set=sbc_set, template=template, priority=False, position=0)
+        response = self.client.get('/farm/filters/?set=%s&tile=%s' % (sbc_set.id, template.id))
+        form = response.content.decode('utf-8').split('value="save_sbc"', 1)[1]
+        self.assertLess(form.find('если 100 дублей'), form.find('name="priority"'))
+        self.assertLess(form.find('name="priority"'), form.find('особые карты'))
+        opened = self.client.get('/farm/filters/?template=%s' % template.id)
+        template_form = opened.content.decode('utf-8').split('value="save_template"', 1)[1]
+        self.assertLess(template_form.find('если 100 дублей'), template_form.find('name="priority"'))
+        self.assertLess(template_form.find('name="priority"'), template_form.find('особые карты'))
+        saved = self.client.post('/farm/filters/', {
+            'action': 'save_template',
+            'template_id': str(template.id),
+            'slot_count': '0',
+            'priority': '1',
+        })
+        self.assertContains(saved, 'Приоритет записан во все наборы')
+        self.assertTrue(SbcSetItem.objects.get(sbc_set=sbc_set, template=template).priority)
+        groups = self.client.get('/farm/filters/?set=%s' % sbc_set.id)
+        body = groups.content.decode('utf-8')
+        self.assertIn('sbc-split', body)
+        priority = body.split('<h3>Приоритет</h3>', 1)[1].split('<h3>Не приоритет</h3>', 1)[0]
+        regular = body.split('<h3>Не приоритет</h3>', 1)[1]
+        self.assertIn('Gold', priority)
+        self.assertIn('Нет', regular.split('<h3>', 1)[0])
+
+    def test_аккаунт_показывает_набор_папки(self):
+        account = Account.objects.get(email='a@b.com')
+        sbc_set = SbcSet.objects.create(name='Ночной')
+        folder = Folder.objects.create(name='Ночь', filter=default_filter(), sbc_set=sbc_set)
+        replace_members(folder, [account])
+        card = self.client.get('/farm/accounts/%s/' % account.id)
+        self.assertContains(card, 'Ночной')
+        self.assertContains(card, 'Ночь')
+        self.assertContains(card, 'Набор папки')
+        listing = self.client.get('/farm/accounts/')
+        self.assertContains(listing, 'Ночной')
+        self.assertContains(listing, 'Ночь')
+
     def test_фильтры_заменяют_рынок(self):
         response = self.client.post('/farm/filters/', {
             'action': 'replace_market',

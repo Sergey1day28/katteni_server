@@ -4,8 +4,96 @@
 <h1>Фильтры</h1>
 {% if message %}<div class="msg">{{ message }}</div>{% endif %}
 
+<h2>Шаблоны СБЧ</h2>
+<p class="muted">Сюда попадает то, что аккаунт отправил на сервер. Правка рейтинга и флагов пишется в шаблон и доходит до всех наборов, где он лежит. В папку шаблон попадает только через набор.</p>
+<form method="post" class="row">
+  {% csrf_token %}
+  <label>Новый набор <input name="name"></label>
+  <button name="action" value="create_set">Создать набор</button>
+</form>
+<form method="post">
+  {% csrf_token %}
+  <div class="row">
+    <label>В набор
+      <select name="set_id">
+        {% for row in sets %}<option value="{{ row.set.id }}">{{ row.set.name }}</option>{% empty %}<option value="">Наборов нет</option>{% endfor %}
+      </select>
+    </label>
+    <button name="action" value="add_selected">Добавить в набор</button>
+  </div>
+<div class="table-wrap">
+<table>
+  <tr><th></th><th>Имя</th><th>Версия</th><th>Обновлён</th><th>Наборы</th><th></th></tr>
+  {% for row in templates %}
+  <tr>
+    <td><input type="checkbox" name="template_id" value="{{ row.template.id }}"></td>
+    <td>{{ row.template.name }}</td>
+    <td>{{ row.template.version }}</td>
+    <td>{{ row.template.updated_at }}</td>
+    <td>
+      {% for item in row.sets %}{{ item.name }}{% if not forloop.last %}, {% endif %}{% empty %}ни в одном наборе{% endfor %}
+    </td>
+    <td><a href="?template={{ row.template.id }}">Править</a></td>
+  </tr>
+  {% empty %}
+  <tr><td colspan="6">Шаблонов нет</td></tr>
+  {% endfor %}
+</table>
+</div>
+</form>
+
+{% if template_editor %}
+<div class="card">
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="save_template">
+    <input type="hidden" name="template_id" value="{{ template_editor.template.id }}">
+    <input type="hidden" name="slot_count" value="{{ template_editor.view.slot_count }}">
+    <h2>{{ template_editor.view.name }}</h2>
+    {% if template_editor.view.also %}
+    <p class="warn">Шаблон лежит в наборах: {{ template_editor.view.also|join:", " }}. Правка тела попадёт во все.</p>
+    {% endif %}
+    <div class="row">
+      {% for flag in template_editor.view.flags %}
+      <label><input type="checkbox" name="{{ flag.key }}" value="1" {% if flag.checked %}checked{% endif %}> {{ flag.label }}</label>
+      {% if flag.key == 'solveIfMoreThan100Duplicates' %}
+      <label><input type="checkbox" name="priority" value="1" {% if template_editor.view.priority %}checked{% endif %}> приоритет</label>
+      {% endif %}
+      {% endfor %}
+    </div>
+    <p class="muted">Приоритет из этой формы ставится во всех наборах, где лежит шаблон.</p>
+    {% if template_editor.view.priority_mixed %}
+    <p class="warn">Сейчас в наборах приоритет разный. Сохранение запишет одно значение во все.</p>
+    {% endif %}
+    <p><label>макс. рейтинг решателя <input class="tiny" type="number" name="maxRatingForSolver" min="0" max="99" value="{{ template_editor.view.max_rating }}"></label></p>
+    {% if template_editor.view.player %}
+    <p><label>сколько раз за сутки <input class="tiny" type="number" name="timesPerDay" min="0" max="99" value="{{ template_editor.view.times_per_day }}"></label></p>
+    {% endif %}
+    {% for slot in template_editor.view.slots %}
+    <div class="card">
+      <strong>{{ slot.name }}</strong>
+      {% if slot.title %}<span class="muted"> {{ slot.title }}</span>{% endif %}
+      <div class="row">
+        {% if template_editor.view.player %}
+        <label>игроков <input class="tiny" type="number" name="count-{{ slot.index }}" min="0" max="23" value="{{ slot.count }}"></label>
+        {% endif %}
+        <label>мин <input class="tiny" type="number" name="min-{{ slot.index }}" min="0" max="100" value="{{ slot.min }}"></label>
+        <label>макс <input class="tiny" type="number" name="max-{{ slot.index }}" min="0" max="100" value="{{ slot.max }}"></label>
+        {% if not template_editor.view.player %}
+        <label>% <input class="tiny" type="number" name="percent-{{ slot.index }}" min="0" max="100" value="{{ slot.percent }}"></label>
+        {% endif %}
+      </div>
+    </div>
+    {% empty %}
+    <p class="muted">Слотов нет. Их снимает аккаунт с экрана поиска.</p>
+    {% endfor %}
+    <button type="submit" class="btn-primary">Сохранить шаблон</button>
+  </form>
+</div>
+{% endif %}
+
 <h2>Наборы СБЧ</h2>
-<p class="muted">Выберите набор, затем плитку. Рейтинг, процент и флаги пишутся в шаблон: если плитка лежит в нескольких наборах, тело изменится во всех. Приоритет — только у выбранного набора. Аккаунт получит правку на следующем сборе.</p>
+<p class="muted">Набор — список шаблонов для папки. Приоритет задаётся здесь и не меняет другие наборы. Старт папки с галкой «Распространить СБЧ» вешает на аккаунты этот набор. Несданный набор на аккаунте остаётся.</p>
 <div class="table-wrap">
 <table>
   <tr><th>Имя</th><th>Версия</th><th>Обновлён</th><th>Плиток</th><th>Назначен</th><th>Папки</th><th></th></tr>
@@ -19,6 +107,13 @@
     <td>{% for folder in row.folders %}{{ folder.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
     <td>
       <a href="?set={{ row.set.id }}">Править</a>
+      <form method="post" class="row">
+        {% csrf_token %}
+        <input type="hidden" name="set_id" value="{{ row.set.id }}">
+        <input name="name" value="{{ row.set.name }}">
+        <button name="action" value="rename_set">Переименовать</button>
+        <button class="btn-danger" name="action" value="delete_set" onclick="return confirm('Удалить набор «{{ row.set.name }}»?')">Удалить</button>
+      </form>
       <form method="post" class="row">
         {% csrf_token %}
         <input type="hidden" name="sbc_set_id" value="{{ row.set.id }}">
@@ -39,13 +134,60 @@
 {% if editor %}
 <div class="card">
   <p><strong>{{ editor.set.name }}</strong>, версия {{ editor.set.version }}</p>
-  <div class="row">
-    {% for row in editor.rows %}
-    <a href="?set={{ editor.set.id }}&amp;tile={{ row.template.id }}">{{ row.template.name }}{% if row.priority %} · приоритет{% endif %}</a>
-    {% empty %}
-    <span class="muted">В наборе нет плиток</span>
-    {% endfor %}
+  <div class="sbc-split">
+    <div class="card">
+      <h3>Приоритет</h3>
+      {% if editor.priority_rows %}
+      <ul class="list">
+        {% for row in editor.priority_rows %}
+        <li>
+          <a href="?set={{ editor.set.id }}&amp;tile={{ row.template.id }}">{{ row.template.name }}</a>
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="set_id" value="{{ editor.set.id }}">
+            <input type="hidden" name="template_id" value="{{ row.template.id }}">
+            <button class="btn-danger" name="action" value="remove_from_set">Убрать</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="muted">Нет</p>
+      {% endif %}
+    </div>
+    <div class="card">
+      <h3>Не приоритет</h3>
+      {% if editor.regular_rows %}
+      <ul class="list">
+        {% for row in editor.regular_rows %}
+        <li>
+          <a href="?set={{ editor.set.id }}&amp;tile={{ row.template.id }}">{{ row.template.name }}</a>
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="set_id" value="{{ editor.set.id }}">
+            <input type="hidden" name="template_id" value="{{ row.template.id }}">
+            <button class="btn-danger" name="action" value="remove_from_set">Убрать</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="muted">Нет</p>
+      {% endif %}
+    </div>
   </div>
+  {% if editor.outside %}
+  <form method="post" class="row">
+    {% csrf_token %}
+    <input type="hidden" name="set_id" value="{{ editor.set.id }}">
+    <select name="template_id">
+      {% for item in editor.outside %}
+      <option value="{{ item.id }}">{{ item.name }}</option>
+      {% endfor %}
+    </select>
+    <button name="action" value="add_to_set">Добавить в набор</button>
+  </form>
+  {% endif %}
   {% if editor.view %}
   {% if editor.view.also %}
   <p class="warn">Эта плитка также в наборах: {{ editor.view.also|join:", " }}. Правка тела попадёт во все.</p>
@@ -60,8 +202,10 @@
     <div class="row">
       {% for flag in editor.view.flags %}
       <label><input type="checkbox" name="{{ flag.key }}" value="1" {% if flag.checked %}checked{% endif %}> {{ flag.label }}</label>
+      {% if flag.key == 'solveIfMoreThan100Duplicates' %}
+      <label><input type="checkbox" name="priority" value="1" {% if editor.view.priority %}checked{% endif %}> приоритет</label>
+      {% endif %}
       {% endfor %}
-      <label><input type="checkbox" name="priority" value="1" {% if editor.view.priority %}checked{% endif %}> приоритет в этом наборе</label>
     </div>
     <p><label>макс. рейтинг решателя <input class="tiny" type="number" name="maxRatingForSolver" min="0" max="99" value="{{ editor.view.max_rating }}"></label></p>
     {% if editor.view.player %}
