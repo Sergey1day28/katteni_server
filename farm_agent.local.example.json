@@ -1,5 +1,5 @@
 {
-  "server_url": "http://127.0.0.1:8000",
+  "server_url": "http://127.0.0.1:8001",
   "worker_id": "this-pc",
   "token": "",
   "profiles_dir": "",

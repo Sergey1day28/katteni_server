@@ -7,7 +7,7 @@ from pathlib import Path
 class AgentSettings:
     def __init__(self, data, path):
         self.path = Path(path)
-        self.server_url = data.get('server_url') or 'http://127.0.0.1:8000'
+        self.server_url = data.get('server_url') or 'http://127.0.0.1:8001'
         self.worker_id = data.get('worker_id') or 'this-pc'
         self.token = data.get('token') or ''
         self._profiles_dir_saved = data.get('profiles_dir') or ''
