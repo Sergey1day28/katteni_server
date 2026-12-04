@@ -13,6 +13,7 @@ from farm_core.models import (
     Folder,
     NotifyOutbox,
     RunEntry,
+    TrafficUse,
     Worker,
 )
 from farm_core.circle import start_folder
@@ -304,3 +305,39 @@ class ApiV1Tests(TestCase):
         self.assertEqual(response.json()['data']['email'], 'csv@x.com')
         self.assertEqual(response.json()['data']['ea_password'], 'secret-pass')
         self.assertTrue(pyotp.TOTP(seed).verify(response.json()['data']['code_ea'], valid_window=1))
+
+    def test_трафик_один_id_и_ноль_байт(self):
+        session = self._start_run_session('a@b.com', 10011)
+        payload = {
+            'session': session,
+            'events': [{
+                'id': 'tr-1',
+                'type': 'traffic.use',
+                'at': '2026-12-01T12:00:00+03:00',
+                'data': {'action': 'Ввод email', 'bytes': 12345, 'date': '2026-12-01'},
+            }],
+        }
+        first = self._post('events/push', payload)
+        second = self._post('events/push', payload)
+        self.assertTrue(first.json()['ok'])
+        self.assertEqual(first.json()['data']['accepted'], ['tr-1'])
+        self.assertEqual(second.json()['data']['accepted'], ['tr-1'])
+        self.assertEqual(TrafficUse.objects.count(), 1)
+        row = TrafficUse.objects.get()
+        self.assertEqual(row.bytes, 12345)
+        self.assertEqual(row.action, 'Ввод email')
+        self.assertEqual(row.ip, '127.0.0.1')
+        self.assertEqual(row.account_id, self.account.id)
+        zero = self._post('events/push', {
+            'session': session,
+            'events': [{
+                'id': 'tr-0',
+                'type': 'traffic.use',
+                'at': '2026-12-01T12:01:00+03:00',
+                'data': {'action': 'Ввод пароля', 'bytes': 0, 'date': '2026-12-01'},
+            }],
+        })
+        self.assertEqual(zero.json()['data']['accepted'], ['tr-0'])
+        self.assertEqual(TrafficUse.objects.count(), 1)
+        self.account.refresh_from_db()
+        self.assertFalse(self.account.ban)

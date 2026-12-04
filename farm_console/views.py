@@ -72,6 +72,7 @@ from farm_core.models import (
     Schedule,
     ScheduleFire,
     SnipeSettingsDoc,
+    TrafficUse,
     Worker,
 )
 from farm_core.sbc import attach_folder_sets, attach_week_sbc, clear_assignment, clear_set_assignments
@@ -576,6 +577,30 @@ def account_page(request, account_id):
         'snipe': snipe,
         'last_run': last_run,
         'account_count': Account.objects.count(),
+    })
+
+
+@login_required
+@require_http_methods(['GET'])
+def account_traffic_page(request, account_id):
+    account = get_object_or_404(Account, id=account_id)
+    today = timezone.localdate()
+    items = TrafficUse.objects.filter(account=account, date=today).order_by('at', 'id')
+    rows = []
+    total_bytes = 0
+    for item in items:
+        total_bytes += item.bytes
+        rows.append({
+            'at': item.at,
+            'action': item.action,
+            'ip': item.ip or '',
+            'mb': item.bytes / 1048576,
+        })
+    return render(request, 'farm_console/account_traffic.html', {
+        'account': account,
+        'today': today,
+        'rows': rows,
+        'total_mb': total_bytes / 1048576,
     })
 
 

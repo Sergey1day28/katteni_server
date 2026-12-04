@@ -154,6 +154,16 @@ class SbcAttempt(models.Model):
     template = models.ForeignKey(SbcTemplate, null=True, blank=True, on_delete=models.SET_NULL)
 
 
+class TrafficUse(models.Model):
+    account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name='traffic_uses')
+    client_event_id = models.CharField(max_length=64, unique=True)
+    date = models.DateField()
+    at = models.DateTimeField()
+    action = models.CharField(max_length=200)
+    bytes = models.BigIntegerField()
+    ip = models.GenericIPAddressField(null=True, blank=True)
+
+
 class MarketFilterList(models.Model):
     version = models.IntegerField(default=1)
     updated_at = models.DateTimeField(auto_now=True)

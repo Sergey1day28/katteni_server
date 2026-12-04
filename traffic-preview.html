@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Трафик — черновик</title>
+  <style>
+    :root {
+      --bg: #101218;
+      --bg-elev: #171b24;
+      --bg-nav: #0c0e14;
+      --line: #2a3140;
+      --text: #e7ebf3;
+      --muted: #8b93a7;
+      --link: #8bb4ff;
+      --primary: #5b8def;
+      --primary-press: #4a78d4;
+      --radius: 10px;
+    }
+    * { box-sizing: border-box; }
+    html, body { background: var(--bg); color: var(--text); }
+    body { margin: 0; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+    a { color: var(--link); text-decoration: none; }
+    .top {
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      padding: 10px 20px; background: var(--bg-nav); border-bottom: 1px solid var(--line);
+    }
+    .brand { font-weight: 650; margin-right: 8px; }
+    .top a { color: var(--muted); padding: 6px 10px; border-radius: 8px; }
+    .top a.is-active { color: var(--text); background: var(--bg-elev); }
+    .page { padding: 20px 24px 40px; max-width: 1600px; }
+    h1 { font-size: 22px; font-weight: 650; margin: 0 0 16px; }
+    .muted { color: var(--muted); }
+    .table-wrap { overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); margin: 0 0 18px; }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    th, td { padding: 8px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; background: #141822; }
+    tr:last-child td { border-bottom: 0; }
+    tbody tr:hover td { background: #1c2230; }
+    tfoot td { font-weight: 650; background: #141822; }
+    .btn-primary {
+      display: inline-block; padding: 7px 12px; border-radius: 8px;
+      background: var(--primary); color: #fff; border: 1px solid var(--primary);
+    }
+    .btn-primary:hover { background: var(--primary-press); text-decoration: none; }
+    .switch { display: flex; gap: 8px; margin: 0 0 16px; }
+    .switch button {
+      font: inherit; color: var(--text); background: #232a38;
+      border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer;
+    }
+    .switch button.is-on { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .screen { display: none; }
+    .screen.is-on { display: block; }
+  </style>
+</head>
+<body>
+<nav class="top">
+  <span class="brand">Пульт</span>
+  <a>Ферма</a>
+  <a class="is-active">Аккаунты</a>
+  <a>Фильтры</a>
+</nav>
+<main class="page">
+  <div class="switch">
+    <button type="button" class="is-on" data-screen="card">Карточка</button>
+    <button type="button" data-screen="traffic">Трафик за сутки</button>
+    <button type="button" data-screen="empty">Нет записей</button>
+  </div>
+
+  <section id="card" class="screen is-on">
+    <h1>a@b.com</h1>
+    <p class="muted">EA 10011 · связь 2026-12-01 09:14 · рынок открыт · бан False · снайп True · баланс 1,250,000</p>
+    <p><a class="btn-primary" href="#traffic">Посмотреть трафик за сутки</a></p>
+  </section>
+
+  <section id="traffic" class="screen">
+    <h1>a@b.com</h1>
+    <p class="muted">Трафик за 2026-12-01, Europe/Moscow</p>
+    <p class="muted">Почта, пароль и код — отдельные строки. Код есть только если открывался экран кода. Пак и СБЧ тоже раздельно.</p>
+    <p><a href="#card">К аккаунту</a></p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Время</th>
+            <th>Действие</th>
+            <th>IP</th>
+            <th>МБ</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>12:00:04</td>
+            <td>Ввод email</td>
+            <td>91.210.14.20</td>
+            <td>0.76</td>
+          </tr>
+          <tr>
+            <td>12:00:18</td>
+            <td>Ввод пароля</td>
+            <td>91.210.14.20</td>
+            <td>1.14</td>
+          </tr>
+          <tr>
+            <td>12:00:41</td>
+            <td>Ввод кода</td>
+            <td>91.210.14.20</td>
+            <td>0.38</td>
+          </tr>
+          <tr>
+            <td>12:04:18</td>
+            <td>Открытие пака</td>
+            <td>91.210.14.20</td>
+            <td>2.38</td>
+          </tr>
+          <tr>
+            <td>12:41:02</td>
+            <td>Сбор СБЧ</td>
+            <td>91.210.14.20</td>
+            <td>17.17</td>
+          </tr>
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colspan="3">Сумма</td>
+            <td>21.84</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </section>
+
+  <section id="empty" class="screen">
+    <h1>a@b.com</h1>
+    <p class="muted">Трафик за 2026-12-01, Europe/Moscow</p>
+    <p>нет записей</p>
+  </section>
+</main>
+<script>
+  document.querySelectorAll('.switch button').forEach(function (button) {
+    button.addEventListener('click', function () {
+      document.querySelectorAll('.switch button').forEach(function (item) {
+        item.classList.remove('is-on');
+      });
+      document.querySelectorAll('.screen').forEach(function (screen) {
+        screen.classList.remove('is-on');
+      });
+      button.classList.add('is-on');
+      document.getElementById(button.dataset.screen).classList.add('is-on');
+    });
+  });
+  document.querySelector('#card .btn-primary').addEventListener('click', function (event) {
+    event.preventDefault();
+    document.querySelector('[data-screen="traffic"]').click();
+  });
+</script>
+</body>
+</html>

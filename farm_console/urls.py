@@ -2,6 +2,7 @@ from django.urls import path
 
 from farm_console.views import (
     account_page,
+    account_traffic_page,
     accounts_close,
     accounts_delete,
     accounts_open,
@@ -38,6 +39,7 @@ urlpatterns = [
     path('accounts/close/', accounts_close, name='farm-accounts-close'),
     path('accounts/delete/', accounts_delete, name='farm-accounts-delete'),
     path('accounts/<int:account_id>/', account_page, name='farm-account'),
+    path('accounts/<int:account_id>/traffic/', account_traffic_page, name='farm-account-traffic'),
     path('filters/', filters_page, name='farm-filters'),
     path('sbc/', sbc_week_page, name='farm-sbc-week'),
     path('errors/', errors_page, name='farm-errors'),

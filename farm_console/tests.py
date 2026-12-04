@@ -1,5 +1,5 @@
 import json
-from datetime import time
+from datetime import time, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -23,6 +23,7 @@ from farm_core.models import (
     SbcTemplate,
     Schedule,
     SnipeSettingsDoc,
+    TrafficUse,
     Worker,
 )
 from farm_core.circle import start_folder
@@ -985,6 +986,52 @@ class ConsoleTests(TestCase):
         listing = self.client.get('/farm/accounts/')
         self.assertContains(listing, 'Ночной')
         self.assertContains(listing, 'Ночь')
+
+    def test_карточка_аккаунта_без_ссылки_на_трафик(self):
+        account = Account.objects.get(email='a@b.com')
+        other = Account.objects.create(email='other@b.com')
+        quiet = Account.objects.create(email='quiet@b.com')
+        today = timezone.localdate()
+        TrafficUse.objects.create(
+            account=account,
+            client_event_id='card-1',
+            date=today,
+            at=timezone.now(),
+            action='Ввод email',
+            bytes=1048576,
+            ip='91.210.14.20',
+        )
+        TrafficUse.objects.create(
+            account=account,
+            client_event_id='card-old',
+            date=today - timedelta(days=1),
+            at=timezone.now(),
+            action='Чужие сутки',
+            bytes=1048576,
+        )
+        TrafficUse.objects.create(
+            account=other,
+            client_event_id='card-other',
+            date=today,
+            at=timezone.now(),
+            action='Чужой аккаунт',
+            bytes=1048576,
+        )
+        card = self.client.get('/farm/accounts/%s/' % account.id)
+        self.assertNotContains(card, '/farm/accounts/%s/traffic/' % account.id)
+        self.assertNotContains(card, 'Посмотреть трафик за сутки')
+        page = self.client.get('/farm/accounts/%s/traffic/' % account.id)
+        self.assertContains(page, 'a@b.com')
+        self.assertContains(page, 'Ввод email')
+        self.assertContains(page, '91.210.14.20')
+        self.assertContains(page, '1,00')
+        self.assertNotContains(page, 'Чужие сутки')
+        self.assertNotContains(page, 'Чужой аккаунт')
+        foreign = self.client.get('/farm/accounts/%s/traffic/' % other.id)
+        self.assertContains(foreign, 'Чужой аккаунт')
+        self.assertNotContains(foreign, 'Ввод email')
+        empty = self.client.get('/farm/accounts/%s/traffic/' % quiet.id)
+        self.assertContains(empty, 'нет записей')
 
     def test_фильтры_заменяют_рынок(self):
         response = self.client.post('/farm/filters/', {

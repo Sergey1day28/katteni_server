@@ -49,6 +49,10 @@ HANDLERS = {
 }
 
 
+def _client_ip(request):
+    return (request.META.get('REMOTE_ADDR') or '').strip()
+
+
 @csrf_exempt
 @require_POST
 def api_v1(request, route):
@@ -61,7 +65,10 @@ def api_v1(request, route):
     except ValueError:
         return fail('bad_request', 'Тело не JSON', status=400)
     try:
-        data = handler(body)
+        if route == 'events/push':
+            data = events_push(body, _client_ip(request))
+        else:
+            data = handler(body)
     except ApiError as error:
         logging.info('Отказ API %s: %s', error.code, error.message)
         return fail(error.code, error.message)

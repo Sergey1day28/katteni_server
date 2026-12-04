@@ -30,6 +30,7 @@ from farm_core.models import (
     SnipeSettingsDoc,
 )
 from farm_core.sbc import record_attempt
+from farm_core.traffic import record_traffic_use
 from farm_core.telegram_send import send_auto_buy
 
 
@@ -192,14 +193,14 @@ def session_finish(body):
     return {'action': action}
 
 
-def events_push(body):
+def events_push(body, client_ip=''):
     session = _session(body)
     accepted = []
     rejected = []
     for event in body.get('events') or []:
         event_id = str(event.get('id') or '')
         try:
-            _apply_event(session, event)
+            _apply_event(session, event, client_ip)
             accepted.append(event_id)
         except ApiError as error:
             rejected.append({'id': event_id, 'code': error.code})
@@ -672,10 +673,33 @@ def _sbc_item(template, priority):
     }
 
 
-def _apply_event(session, event):
+def _apply_traffic_use(account, event, data, client_ip):
+    if account is None:
+        raise ApiError('bad_request', 'Нет аккаунта')
+    event_id = str(event.get('id') or '').strip()
+    action = str(data.get('action') or '').strip()
+    if not event_id or not action:
+        raise ApiError('bad_request', 'Нужны id и действие')
+    raw_bytes = data.get('bytes')
+    if isinstance(raw_bytes, bool) or not isinstance(raw_bytes, int):
+        raise ApiError('bad_request', 'Байты должны быть целым числом')
+    day = parse_date(str(data.get('date') or ''))
+    if day is None:
+        raise ApiError('bad_request', 'Нужна дата')
+    if raw_bytes <= 0:
+        logging.info('Трафик %s пропущен: %s байт', event_id, raw_bytes)
+        return
+    occurred = parse_datetime(str(event.get('at') or '')) or timezone.now()
+    record_traffic_use(account, event_id, action, raw_bytes, day, occurred, client_ip)
+
+
+def _apply_event(session, event, client_ip=''):
     kind = event.get('type')
     data = event.get('data') or {}
     account = session.account
+    if kind == 'traffic.use':
+        _apply_traffic_use(account, event, data, client_ip)
+        return
     if kind == 'metric.day':
         if account is None:
             raise ApiError('bad_request', 'Нет аккаунта')
