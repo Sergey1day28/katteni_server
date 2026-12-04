@@ -31,6 +31,7 @@ class Account(models.Model):
     linked_at = models.DateTimeField(null=True, blank=True)
     market_open = models.BooleanField(null=True, blank=True)
     market_seen_open = models.BooleanField(default=False)
+    direct_egress = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

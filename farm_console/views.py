@@ -13,7 +13,7 @@ from django.utils.dateparse import parse_date
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
-from farm_core.account_proxy import save_account_proxy
+from farm_core.account_proxy import save_account_egress
 from farm_core.agent_queue import enqueue_close, enqueue_open, enqueue_stop_chrome
 from farm_core.catalog_forms import (
     add_template_to_set,
@@ -558,10 +558,19 @@ def account_page(request, account_id):
             message = 'Настройки снайпа записаны для всех аккаунтов'
         elif action == 'save_proxy':
             try:
-                saved = save_account_proxy(account, request.POST.get('proxy_line'))
-                message = 'Прокси записан' if saved else 'Прокси снят'
+                outcome = save_account_egress(
+                    account,
+                    request.POST.get('proxy_line'),
+                    request.POST.get('direct_egress') == 'on',
+                )
             except ValueError as error:
                 message = 'Прокси не записан: %s' % error
+            else:
+                message = {
+                    'direct': 'Аккаунт без прокси',
+                    'saved': 'Прокси записан',
+                    'cleared': 'Прокси снят',
+                }[outcome]
     proxy = AccountProxy.objects.filter(account=account).first()
     assignment = SbcAssignment.objects.filter(
         account=account,

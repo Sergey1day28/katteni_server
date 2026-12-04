@@ -623,6 +623,40 @@ class ConsoleTests(TestCase):
         self.assertContains(cleared, 'Прокси снят')
         self.assertFalse(AccountProxy.objects.filter(account=account).exists())
 
+    def test_карточка_галка_без_прокси_снимает_строку(self):
+        account = Account.objects.get(email='a@b.com')
+        AccountProxy.objects.create(account=account, host='1.2.3.4', port=8000, login='user', password='pa:ss')
+        marked = self.client.post(
+            '/farm/accounts/%s/' % account.id,
+            {'action': 'save_proxy', 'proxy_line': '9.9.9.9:1:a:b', 'direct_egress': 'on'},
+        )
+        self.assertContains(marked, 'Аккаунт без прокси')
+        self.assertContains(marked, 'name="direct_egress" value="on" checked')
+        account.refresh_from_db()
+        self.assertTrue(account.direct_egress)
+        self.assertFalse(AccountProxy.objects.filter(account=account).exists())
+        self.assertNotContains(marked, '9.9.9.9:1:a:b')
+        restored = self.client.post(
+            '/farm/accounts/%s/' % account.id,
+            {'action': 'save_proxy', 'proxy_line': '1.2.3.4:8000:user:pa:ss'},
+        )
+        self.assertContains(restored, 'Прокси записан')
+        account.refresh_from_db()
+        self.assertFalse(account.direct_egress)
+        self.assertTrue(AccountProxy.objects.filter(account=account).exists())
+
+    def test_битая_строка_не_снимает_галку_без_прокси(self):
+        account = Account.objects.get(email='a@b.com')
+        account.direct_egress = True
+        account.save(update_fields=['direct_egress'])
+        bad = self.client.post(
+            '/farm/accounts/%s/' % account.id,
+            {'action': 'save_proxy', 'proxy_line': '1.2.3.4:нет'},
+        )
+        self.assertContains(bad, 'Прокси не записан')
+        account.refresh_from_db()
+        self.assertTrue(account.direct_egress)
+
     def _api(self, route, payload):
         return self.client.post(
             '/api/v1/%s' % route,

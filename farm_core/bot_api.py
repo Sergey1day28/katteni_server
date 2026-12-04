@@ -159,12 +159,15 @@ def session_proxy(body):
     if not email:
         raise ApiError('bad_request', 'Нужен email')
     account = _account_by_email(email)
-    payload = proxy_payload(account)
-    if payload is None:
+    direct = account is not None and account.direct_egress
+    payload = None if direct else proxy_payload(account)
+    if direct:
+        logging.info('Аккаунт %s без прокси, прямой выход', email)
+    elif payload is None:
         logging.info('Прокси для %s не задан', email)
     else:
         logging.info('Отдал прокси %s:%s аккаунту %s', payload['host'], payload['port'], email)
-    return {'known': account is not None, 'proxy': payload}
+    return {'known': account is not None, 'proxy': payload, 'direct': direct}
 
 
 def session_heartbeat(body):

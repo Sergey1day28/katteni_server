@@ -155,11 +155,21 @@ class ApiV1Tests(TestCase):
         self.assertTrue(body['ok'])
         self.assertTrue(body['data']['known'])
         self.assertEqual(body['data']['proxy'], {'host': '1.2.3.4', 'port': 8000, 'login': 'u', 'password': 'p'})
+        self.assertFalse(body['data']['direct'])
 
     def test_proxy_не_задан_и_нет_email(self):
         empty = self._post('session/proxy', {'email': 'a@b.com'})
         self.assertTrue(empty.json()['ok'])
         self.assertIsNone(empty.json()['data']['proxy'])
+        self.assertFalse(empty.json()['data']['direct'])
+        self.account.direct_egress = True
+        self.account.save(update_fields=['direct_egress'])
+        AccountProxy.objects.create(account=self.account, host='9.9.9.9', port=1, login='a', password='b')
+        direct = self._post('session/proxy', {'email': 'a@b.com'})
+        self.assertTrue(direct.json()['data']['direct'])
+        self.assertIsNone(direct.json()['data']['proxy'])
+        self.account.direct_egress = False
+        self.account.save(update_fields=['direct_egress'])
         unknown = self._post('session/proxy', {'email': 'nobody@x.com'})
         self.assertFalse(unknown.json()['data']['known'])
         self.assertIsNone(unknown.json()['data']['proxy'])

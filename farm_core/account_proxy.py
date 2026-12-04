@@ -44,6 +44,21 @@ def _host_port(address):
     return host, port
 
 
+def save_account_egress(account, line, direct):
+    if direct:
+        if not account.direct_egress:
+            account.direct_egress = True
+            account.save(update_fields=['direct_egress'])
+        save_account_proxy(account, '')
+        logging.info('Аккаунт %s без прокси, прямой выход', account.email)
+        return 'direct'
+    saved = save_account_proxy(account, line)
+    if account.direct_egress:
+        account.direct_egress = False
+        account.save(update_fields=['direct_egress'])
+    return 'saved' if saved else 'cleared'
+
+
 def save_account_proxy(account, line):
     text = (line or '').strip()
     if not text:

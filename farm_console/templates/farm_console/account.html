@@ -34,8 +34,9 @@
   <input type="hidden" name="action" value="save_proxy">
   <p>Прокси:
     <input type="text" name="proxy_line" value="{{ proxy_line }}" placeholder="host:port:login:password" style="min-width:320px">
+    <label><input type="checkbox" name="direct_egress" value="on"{% if account.direct_egress %} checked{% endif %}> Без прокси</label>
     <button type="submit" class="btn-primary">Записать</button>
-    <span class="muted">пустое поле снимает прокси</span>
+    <span class="muted">пустое поле снимает прокси. Галка открывает этот аккаунт напрямую и снимает строку</span>
   </p>
 </form>
 <p>Последний круг:
