@@ -30,6 +30,7 @@ from farm_core.models import (
     SbcTemplate,
     SnipeSettingsDoc,
 )
+from farm_core.day_report import record_day_action
 from farm_core.sbc import record_attempt
 from farm_core.traffic import record_traffic_use
 from farm_core.telegram_send import send_auto_buy
@@ -692,6 +693,19 @@ def _sbc_item(template, priority):
     }
 
 
+def _apply_day_action(account, event, data):
+    if account is None:
+        raise ApiError('bad_request', 'Нет аккаунта')
+    event_id = str(event.get('id') or '').strip()
+    if not event_id:
+        raise ApiError('bad_request', 'Нужен id')
+    day = parse_date(str(data.get('date') or ''))
+    if day is None:
+        raise ApiError('bad_request', 'Нужна дата')
+    occurred = parse_datetime(str(event.get('at') or '')) or timezone.now()
+    record_day_action(account, event_id[:64], data, day, occurred)
+
+
 def _apply_traffic_use(account, event, data, client_ip):
     if account is None:
         raise ApiError('bad_request', 'Нет аккаунта')
@@ -718,6 +732,9 @@ def _apply_event(session, event, client_ip=''):
     account = session.account
     if kind == 'traffic.use':
         _apply_traffic_use(account, event, data, client_ip)
+        return
+    if kind == 'day.action':
+        _apply_day_action(account, event, data)
         return
     if kind == 'metric.day':
         if account is None:

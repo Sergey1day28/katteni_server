@@ -1,0 +1,49 @@
+{% if actions %}
+<div class="table-wrap">
+<table>
+  <tr>
+    <th>Время</th>
+    <th>Действие</th>
+    <th>Трафик</th>
+    <th>Карты</th>
+  </tr>
+  {% for action in actions %}
+  <tr>
+    <td>{{ action.at|time:"H:i:s" }}</td>
+    <td>
+      {{ action.label }}
+      {% if action.status %}<span class="muted">{{ action.status }}</span>{% endif %}
+      {% if action.bought %}<span class="badge ok">куплен</span>{% endif %}
+      {% if action.summary_price %}
+        <div class="muted">сумма {{ action.summary_price }}{% if action.pack_price %} / пак {{ action.pack_price }}{% endif %}</div>
+      {% endif %}
+      {% if action.attempts %}
+        <div class="muted">
+          {% for attempt in action.attempts %}
+            {{ attempt.name }}{% if attempt.outcome == 'failed' %} <span class="warn">не сдан{% if attempt.reason %}: {{ attempt.reason }}{% endif %}</span>{% else %} сдан{% endif %}{% if not forloop.last %}, {% endif %}
+          {% endfor %}
+        </div>
+      {% endif %}
+    </td>
+    <td>{{ action.mb }} МБ</td>
+    <td>
+      {% if action.tradeable_count %}
+        <details class="card-list">
+          <summary>{{ action.tradeable_count }} прод.{% if action.untradeable_count %} · {{ action.untradeable_count }} непрод.{% endif %}</summary>
+          <ul>
+            {% for card in action.cards %}
+              <li>{{ card.name }}{% if card.rating %} {{ card.rating }}{% endif %}{% if card.price %} ({{ card.price }}){% endif %}</li>
+            {% endfor %}
+          </ul>
+        </details>
+      {% elif action.untradeable_count %}
+        <span class="muted">{{ action.untradeable_count }} непрод.</span>
+      {% else %}—{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+</div>
+{% else %}
+<p class="muted">Действий нет</p>
+{% endif %}

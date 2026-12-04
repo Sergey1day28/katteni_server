@@ -1,0 +1,54 @@
+{% extends "farm_console/base.html" %}
+{% block title %}За сутки{% endblock %}
+{% block content %}
+<h1>За сутки</h1>
+<form method="get" class="toolbar">
+  <label>Дата <input type="date" name="date" value="{{ date|date:'Y-m-d' }}"></label>
+  <label>Email <input name="email" value="{{ email }}" placeholder="часть почты"></label>
+  <button type="submit" class="btn-primary">Показать</button>
+  {% if not is_today %}<a href="{% url 'farm-day' %}">Сегодня</a>{% endif %}
+</form>
+<div class="card">
+  <p>Аккаунтов <strong>{{ totals.accounts }}</strong> · трафик <strong>{{ totals.total_mb }} МБ</strong> · не разложено {{ totals.gap_mb }} МБ</p>
+  <p class="muted">Карт {{ totals.cards }} · предпросмотр {{ totals.preview }}{% if totals.bought %}, купили {{ totals.bought }}{% endif %} · СБЧ сдано {{ totals.collected }}, не сдано {{ totals.failed }}</p>
+  <p class="muted">«Не разложено» — байты суток, которые счётчик уже видит, но ни одно действие их ещё не забрало.</p>
+</div>
+{% if rows %}
+<div class="table-wrap">
+<table>
+  <tr>
+    <th>Аккаунт</th>
+    <th>Трафик</th>
+    <th>Куда ушло</th>
+    <th>Карты</th>
+    <th>Предпросмотр</th>
+    <th>СБЧ</th>
+  </tr>
+  {% for row in rows %}
+  <tr>
+    <td><a href="{% url 'farm-account' row.account.id %}">{{ row.account.email|default:row.account.name }}</a></td>
+    <td>
+      {{ row.total_mb }} МБ
+      {% if row.gap %}<div class="muted">не разложено {{ row.gap_mb }}</div>{% endif %}
+    </td>
+    <td class="muted">{% if row.parts %}{{ row.parts|join:" · " }}{% else %}—{% endif %}</td>
+    <td>{{ row.summary.card_count }}{% if row.summary.club_cards %} <span class="muted">клуб {{ row.summary.club_cards }}</span>{% endif %}</td>
+    <td>
+      {% if row.summary.preview_opened %}
+        {{ row.summary.preview_opened }}{% if row.summary.preview_bought %} · куплен {{ row.summary.preview_bought }}{% endif %}
+      {% else %}—{% endif %}
+    </td>
+    <td>{% if row.summary.sbc_collected or row.summary.sbc_failed %}{{ row.summary.sbc_collected }} / {{ row.summary.sbc_failed }}{% else %}—{% endif %}</td>
+  </tr>
+  <tr>
+    <td colspan="6">
+      {% include "farm_console/day_actions.html" with actions=row.actions %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+</div>
+{% else %}
+<p class="muted">За {{ date }} записей нет</p>
+{% endif %}
+{% endblock %}

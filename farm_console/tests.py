@@ -12,8 +12,10 @@ from django.utils import timezone
 
 from farm_core.models import (
     Account,
+    AccountDailySummary,
     AccountProxy,
     AgentCommand,
+    DailyAction,
     Folder,
     MarketFilter,
     MarketFilterList,
@@ -1056,6 +1058,69 @@ class ConsoleTests(TestCase):
         self.assertNotContains(foreign, 'Ввод email')
         empty = self.client.get('/farm/accounts/%s/traffic/' % quiet.id)
         self.assertContains(empty, 'нет записей')
+
+    def test_сутки_показывают_карты_рядом_с_трафиком(self):
+        account = Account.objects.get(email='a@b.com')
+        today = timezone.localdate()
+        AccountDailySummary.objects.create(
+            account=account,
+            date=today,
+            total_traffic_bytes=4000000,
+            traffic_preview=1500000,
+            card_count=1,
+            preview_opened=1,
+            club_cards=0,
+        )
+        DailyAction.objects.create(
+            account=account,
+            client_event_id='ui-preview',
+            date=today,
+            at=timezone.now(),
+            kind='preview_pack',
+            status='opened',
+            traffic_bytes=1500000,
+            card_count=1,
+            payload={'cards': [{'name': 'G. Xhaka', 'rating': 86, 'price': 1800}], 'summary_price': 3200, 'pack_price': 7500},
+        )
+        DailyAction.objects.create(
+            account=account,
+            client_event_id='ui-club',
+            date=today,
+            at=timezone.now(),
+            kind='club',
+            status='снят',
+            traffic_bytes=2000000,
+            card_count=42,
+            payload={
+                'cards': [
+                    {'name': 'K. De Bruyne', 'rating': 91, 'price': 185000},
+                    {'name': 'Pedri', 'rating': 86, 'price': 38000},
+                ],
+                'untradeable_count': 40,
+            },
+        )
+        DailyAction.objects.create(
+            account=account,
+            client_event_id='ui-packs-untrade',
+            date=today,
+            at=timezone.now(),
+            kind='packs',
+            status='открыты',
+            traffic_bytes=500000,
+            card_count=6,
+            payload={'cards': [], 'untradeable_count': 6},
+        )
+        page = self.client.get('/farm/day/')
+        self.assertContains(page, 'a@b.com')
+        self.assertContains(page, 'G. Xhaka')
+        self.assertContains(page, '<summary>1 прод.</summary>', html=False)
+        self.assertContains(page, '<summary>2 прод. · 40 непрод.</summary>', html=False)
+        self.assertContains(page, '6 непрод.')
+        self.assertContains(page, 'Пак предпросмотра')
+        self.assertContains(page, '1.43 МБ')
+        card = self.client.get('/farm/accounts/%s/' % account.id)
+        self.assertContains(card, 'G. Xhaka')
+        self.assertContains(card, 'Сегодня')
 
     def test_фильтры_заменяют_рынок(self):
         response = self.client.post('/farm/filters/', {

@@ -8,12 +8,15 @@ from django.test import TestCase
 from farm_core.folder_filter import default_filter, replace_members
 from farm_core.models import (
     Account,
+    AccountDailySummary,
     AccountLoginSecret,
     AccountProxy,
+    DailyAction,
     DailyMetric,
     Folder,
     NotifyOutbox,
     RunEntry,
+    SbcAttempt,
     TrafficUse,
     Worker,
 )
@@ -383,3 +386,97 @@ class ApiV1Tests(TestCase):
         self.account.refresh_from_db()
         self.assertEqual(self.account.balance, 2200)
         self.assertEqual(self.account.snapshot.coins, 2200)
+
+    def test_действие_суток_пишет_карты_и_не_двоит_трафик(self):
+        session = self._start_run_session('a@b.com', 10011)
+        payload = {
+            'session': session,
+            'events': [{
+                'id': 'day-preview-1',
+                'type': 'day.action',
+                'at': '2026-12-03T11:15:00+03:00',
+                'data': {
+                    'date': '2026-12-03',
+                    'kind': 'preview_pack',
+                    'status': 'opened',
+                    'traffic_bytes': 1500000,
+                    'total_day_bytes': 4000000,
+                    'ip': '91.210.14.20',
+                    'bought': False,
+                    'summary_price': 3200,
+                    'pack_price': 7500,
+                    'cards': [
+                        {'name': 'G. Xhaka', 'rating': 86, 'price': 1800, 'type': 'player'},
+                    ],
+                },
+            }],
+        }
+        first = self._post('events/push', payload)
+        second = self._post('events/push', payload)
+        self.assertEqual(first.json()['data']['accepted'], ['day-preview-1'])
+        self.assertEqual(second.json()['data']['accepted'], ['day-preview-1'])
+        self.assertEqual(DailyAction.objects.count(), 1)
+        action = DailyAction.objects.get()
+        self.assertEqual(action.card_count, 1)
+        self.assertEqual(action.payload['cards'][0]['name'], 'G. Xhaka')
+        summary = AccountDailySummary.objects.get(account=self.account)
+        self.assertEqual(summary.traffic_preview, 1500000)
+        self.assertEqual(summary.total_traffic_bytes, 4000000)
+        self.assertEqual(summary.preview_opened, 1)
+        self.assertEqual(summary.preview_bought, 0)
+        self.assertEqual(str(summary.last_ip), '91.210.14.20')
+        sbc = self._post('events/push', {
+            'session': session,
+            'events': [{
+                'id': 'day-sbc-1',
+                'type': 'day.action',
+                'at': '2026-12-03T11:40:00+03:00',
+                'data': {
+                    'date': '2026-12-03',
+                    'kind': 'sbc',
+                    'traffic_bytes': 800000,
+                    'total_day_bytes': 4800000,
+                    'attempts': [
+                        {'name': 'Gold Upgrade', 'outcome': 'collected', 'priority': True},
+                        {'name': '83 Rated', 'outcome': 'failed', 'reason': 'нет карт'},
+                    ],
+                },
+            }],
+        })
+        self.assertEqual(sbc.json()['data']['accepted'], ['day-sbc-1'])
+        summary.refresh_from_db()
+        self.assertEqual(summary.sbc_collected, 1)
+        self.assertEqual(summary.sbc_failed, 1)
+        self.assertEqual(summary.traffic_sbc, 800000)
+        self.assertEqual(SbcAttempt.objects.filter(account=self.account).count(), 2)
+
+    def test_действие_суток_считает_непродаваемые_без_списка_карт(self):
+        session = self._start_run_session('a@b.com', 10011)
+        club = self._post('events/push', {
+            'session': session,
+            'events': [{
+                'id': 'day-club-1',
+                'type': 'day.action',
+                'at': '2026-12-03T10:15:00+03:00',
+                'data': {
+                    'date': '2026-12-03',
+                    'kind': 'club',
+                    'status': 'dumped',
+                    'traffic_bytes': 6000000,
+                    'total_day_bytes': 6500000,
+                    'untradeable_count': 140,
+                    'cards': [
+                        {'name': 'K. De Bruyne', 'rating': 91, 'price': 185000, 'type': 'player'},
+                        {'name': 'G. Xhaka', 'rating': 84, 'price': 1400, 'type': 'player'},
+                    ],
+                },
+            }],
+        })
+        self.assertEqual(club.json()['data']['accepted'], ['day-club-1'])
+        action = DailyAction.objects.get(client_event_id='day-club-1')
+        self.assertEqual(action.card_count, 142)
+        self.assertEqual(len(action.payload['cards']), 2)
+        self.assertEqual(action.payload['untradeable_count'], 140)
+        summary = AccountDailySummary.objects.get(account=self.account)
+        self.assertEqual(summary.club_cards, 142)
+        self.assertEqual(summary.card_count, 142)

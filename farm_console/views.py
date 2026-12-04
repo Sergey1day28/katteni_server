@@ -9,6 +9,7 @@ from django.conf import settings
 from django.db.models import Count, Q
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.dateparse import parse_date
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
@@ -46,6 +47,7 @@ from farm_core.folder_filter import (
     search_accounts,
 )
 from farm_core.csv_import import import_csv
+from farm_core.day_report import day_totals, load_day
 from farm_core.legacy_import import import_legacy
 from farm_core.mode_catalog import (
     default_folder_modes,
@@ -576,17 +578,36 @@ def account_page(request, account_id):
         .order_by('-id')
         .first()
     )
+    day_rows = load_day(today, account.email or '')
+    day_row = next((row for row in day_rows if row['account'].id == account.id), None)
     return render(request, 'farm_console/account.html', {
         'account': account,
         'assignment': assignment,
         'folder_sets': account.folder_sets,
         'week_rows': week_rows,
         'today': today,
+        'day_row': day_row,
         'message': message,
         'snipe': snipe,
         'last_run': last_run,
         'account_count': Account.objects.count(),
         'proxy_line': proxy.as_line() if proxy else '',
+    })
+
+
+@login_required
+@require_http_methods(['GET'])
+def day_page(request):
+    today = timezone.localdate()
+    chosen = parse_date((request.GET.get('date') or '').strip()) or today
+    email = (request.GET.get('email') or '').strip()
+    rows = load_day(chosen, email)
+    return render(request, 'farm_console/day.html', {
+        'date': chosen,
+        'email': email,
+        'rows': rows,
+        'totals': day_totals(rows),
+        'is_today': chosen == today,
     })
 
 

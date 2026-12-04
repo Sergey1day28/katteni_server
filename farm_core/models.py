@@ -178,6 +178,56 @@ class TrafficUse(models.Model):
     ip = models.GenericIPAddressField(null=True, blank=True)
 
 
+class AccountDailySummary(models.Model):
+    account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name='daily_summaries')
+    date = models.DateField()
+    total_traffic_bytes = models.BigIntegerField(default=0)
+    traffic_login = models.BigIntegerField(default=0)
+    traffic_club = models.BigIntegerField(default=0)
+    traffic_preview = models.BigIntegerField(default=0)
+    traffic_sbc = models.BigIntegerField(default=0)
+    traffic_packs = models.BigIntegerField(default=0)
+    traffic_snipe = models.BigIntegerField(default=0)
+    traffic_items = models.BigIntegerField(default=0)
+    traffic_misc = models.BigIntegerField(default=0)
+    sessions_count = models.IntegerField(default=0)
+    last_ip = models.GenericIPAddressField(null=True, blank=True)
+    balance_start = models.IntegerField(null=True, blank=True)
+    balance_end = models.IntegerField(null=True, blank=True)
+    market_searches = models.IntegerField(default=0)
+    card_count = models.IntegerField(default=0)
+    club_cards = models.IntegerField(default=0)
+    sbc_collected = models.IntegerField(default=0)
+    sbc_failed = models.IntegerField(default=0)
+    packs_opened = models.IntegerField(default=0)
+    preview_opened = models.IntegerField(default=0)
+    preview_bought = models.IntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['account', 'date'], name='account_daily_summary_unique'),
+        ]
+
+
+class DailyAction(models.Model):
+    account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name='daily_actions')
+    client_event_id = models.CharField(max_length=64, unique=True)
+    date = models.DateField()
+    at = models.DateTimeField()
+    kind = models.CharField(max_length=32)
+    status = models.CharField(max_length=64, blank=True)
+    traffic_bytes = models.BigIntegerField(default=0)
+    market_searches = models.IntegerField(default=0)
+    card_count = models.IntegerField(default=0)
+    payload = models.JSONField(default=dict)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['account', 'date'], name='daily_action_account_date'),
+        ]
+
+
 class MarketFilterList(models.Model):
     version = models.IntegerField(default=1)
     updated_at = models.DateTimeField(auto_now=True)

@@ -143,6 +143,9 @@
     .form-grid input, .form-grid select { width: 100%; }
     input.tiny { width: 72px; }
     details.card summary { cursor: pointer; color: var(--muted); margin: 0 0 10px; }
+    details.card-list summary { cursor: pointer; }
+    details.card-list ul { list-style: none; padding: 6px 0 0; margin: 0; color: var(--muted); }
+    details.card-list li { padding: 1px 0; }
     .list { list-style: none; padding: 0; margin: 0 0 16px; }
     .list li {
       display: flex; gap: 8px; align-items: center;
@@ -305,6 +308,7 @@
   <a href="{% url 'farm-schedule' %}"{% if request.resolver_match.url_name == 'farm-schedule' %} class="is-active"{% endif %}>Расписание</a>
   <a href="{% url 'farm-pc' %}"{% if request.resolver_match.url_name == 'farm-pc' %} class="is-active"{% endif %}>ПК</a>
   <a href="{% url 'farm-accounts' %}"{% if request.resolver_match.url_name == 'farm-accounts' or request.resolver_match.url_name == 'farm-account' %} class="is-active"{% endif %}>Аккаунты</a>
+  <a href="{% url 'farm-day' %}"{% if request.resolver_match.url_name == 'farm-day' %} class="is-active"{% endif %}>За сутки</a>
   <a href="{% url 'farm-filters' %}"{% if request.resolver_match.url_name == 'farm-filters' %} class="is-active"{% endif %}>Фильтры</a>
   <a href="{% url 'farm-sbc-week' %}"{% if request.resolver_match.url_name == 'farm-sbc-week' %} class="is-active"{% endif %}>СБЧ за неделю</a>
   <a href="{% url 'farm-errors' %}"{% if request.resolver_match.url_name == 'farm-errors' %} class="is-active"{% endif %}>Ошибки</a>

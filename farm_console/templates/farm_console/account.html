@@ -4,6 +4,20 @@
 {% block refresh %}<meta http-equiv="refresh" content="60">{% endblock %}
 {% block content %}
 <h1>{{ account.email|default:account.name }}</h1>
+<p>
+  <a class="btn-primary" href="{% url 'farm-day' %}?email={{ account.email|urlencode }}" style="display:inline-block;padding:7px 12px;border-radius:8px">Сутки</a>
+</p>
+{% if day_row %}
+<div class="card">
+  <h2>Сегодня, {{ today }}</h2>
+  <p>Трафик <strong>{{ day_row.total_mb }} МБ</strong>
+    {% if day_row.parts %}· {{ day_row.parts|join:" · " }}{% endif %}
+    {% if day_row.gap %}· не разложено {{ day_row.gap_mb }} МБ{% endif %}
+  </p>
+  <p class="muted">Карт {{ day_row.summary.card_count }} · клуб {{ day_row.summary.club_cards }} · предпросмотр {{ day_row.summary.preview_opened }}{% if day_row.summary.preview_bought %} (куплен {{ day_row.summary.preview_bought }}){% endif %} · СБЧ {{ day_row.summary.sbc_collected }}/{{ day_row.summary.sbc_failed }}</p>
+  {% include "farm_console/day_actions.html" with actions=day_row.actions %}
+</div>
+{% endif %}
 {% if message %}<div class="msg">{{ message }}</div>{% endif %}
 <p class="muted">EA {{ account.ea_account_id|default_if_none:"ещё нет" }} · связь {% if account.linked_at %}{{ account.linked_at }}{% else %}не было{% endif %} · рынок {% if account.market_open == True %}открыт{% elif account.market_open == False %}закрыт{% else %}нет данных{% endif %} · бан {{ account.ban }} · снайп {{ account.snipe_allowed }} · баланс {{ account.balance|intcomma }}</p>
 <p>Набор папки:
