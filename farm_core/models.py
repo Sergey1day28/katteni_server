@@ -45,6 +45,20 @@ class AccountLoginSecret(models.Model):
     ea_password = models.CharField(max_length=150, blank=True)
 
 
+class AccountProxy(models.Model):
+    account = models.OneToOneField(Account, on_delete=models.CASCADE, related_name='proxy')
+    host = models.CharField(max_length=255)
+    port = models.IntegerField()
+    login = models.CharField(max_length=150, blank=True)
+    password = models.CharField(max_length=150, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def as_line(self):
+        if self.login:
+            return '%s:%s:%s:%s' % (self.host, self.port, self.login, self.password)
+        return '%s:%s' % (self.host, self.port)
+
+
 class DailyMetric(models.Model):
     account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name='metrics')
     date = models.DateField()

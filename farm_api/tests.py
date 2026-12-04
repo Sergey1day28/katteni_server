@@ -9,6 +9,7 @@ from farm_core.folder_filter import default_filter, replace_members
 from farm_core.models import (
     Account,
     AccountLoginSecret,
+    AccountProxy,
     DailyMetric,
     Folder,
     NotifyOutbox,
@@ -143,6 +144,25 @@ class ApiV1Tests(TestCase):
         self.assertEqual(response.json()['data']['email'], 'a@b.com')
         self.assertIn('code_ea', response.json()['data'])
         self.assertEqual(response.json()['data']['ea_password'], '')
+
+    def test_proxy_по_email_без_сессии(self):
+        AccountProxy.objects.create(account=self.account, host='1.2.3.4', port=8000, login='u', password='p')
+        response = self._post('session/proxy', {'email': ' A@B.com '})
+        body = response.json()
+        self.assertTrue(body['ok'])
+        self.assertTrue(body['data']['known'])
+        self.assertEqual(body['data']['proxy'], {'host': '1.2.3.4', 'port': 8000, 'login': 'u', 'password': 'p'})
+
+    def test_proxy_не_задан_и_нет_email(self):
+        empty = self._post('session/proxy', {'email': 'a@b.com'})
+        self.assertTrue(empty.json()['ok'])
+        self.assertIsNone(empty.json()['data']['proxy'])
+        unknown = self._post('session/proxy', {'email': 'nobody@x.com'})
+        self.assertFalse(unknown.json()['data']['known'])
+        self.assertIsNone(unknown.json()['data']['proxy'])
+        missing = self._post('session/proxy', {})
+        self.assertFalse(missing.json()['ok'])
+        self.assertEqual(missing.json()['error']['code'], 'bad_request')
 
     def test_рынок_чтение_форма_как_в_контракте(self):
         expected = json.loads((CONTRACT / 'market-filters.ok.json').read_text(encoding='utf-8'))

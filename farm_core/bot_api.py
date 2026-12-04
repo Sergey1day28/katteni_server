@@ -8,6 +8,7 @@ from django.conf import settings
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 
+from farm_core.account_proxy import proxy_payload
 from farm_core.circle import confirm_opened, finish_entry, stop_run, _active_entry
 from farm_core.event_log import log_event
 from farm_core.metrics import put_daily_metric
@@ -150,6 +151,19 @@ def session_credentials(body):
         'code_ea': _code_ea(secret),
         'ea_password': (secret.ea_password if secret is not None else '') or '',
     }
+
+
+def session_proxy(body):
+    email = _email(body.get('email'))
+    if not email:
+        raise ApiError('bad_request', 'Нужен email')
+    account = _account_by_email(email)
+    payload = proxy_payload(account)
+    if payload is None:
+        logging.info('Прокси для %s не задан', email)
+    else:
+        logging.info('Отдал прокси %s:%s аккаунту %s', payload['host'], payload['port'], email)
+    return {'known': account is not None, 'proxy': payload}
 
 
 def session_heartbeat(body):

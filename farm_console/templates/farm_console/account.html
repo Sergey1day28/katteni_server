@@ -16,6 +16,14 @@
 </form>
 {% endif %}
 </p>
+<form method="post">{% csrf_token %}
+  <input type="hidden" name="action" value="save_proxy">
+  <p>Прокси:
+    <input type="text" name="proxy_line" value="{{ proxy_line }}" placeholder="host:port:login:password" style="min-width:320px">
+    <button type="submit" class="btn-primary">Записать</button>
+    <span class="muted">пустое поле снимает прокси</span>
+  </p>
+</form>
 <p>Последний круг:
   {% if last_run %}{{ last_run.run.folder.name }}, {{ last_run.state }}, закрыт {{ last_run.closed_at|default:"ещё открыт" }}{% else %}не открывался{% endif %}
 </p>

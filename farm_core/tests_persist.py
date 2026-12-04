@@ -7,12 +7,14 @@ from django.db import IntegrityError
 from django.test import TestCase
 from django.utils import timezone
 
+from farm_core.account_proxy import parse_proxy_line
 from farm_core.csv_import import import_csv
 from farm_core.legacy_import import import_legacy
 from farm_core.metrics import put_daily_metric
 from farm_core.models import (
     Account,
     AccountLoginSecret,
+    AccountProxy,
     DailyMetric,
     SbcAssignment,
     SbcAttempt,
@@ -136,6 +138,65 @@ class PersistTests(TestCase):
             import_csv(second_path)
             account = Account.objects.get(email='keep@x.com')
             self.assertEqual(account.login_secret.ea_password, 'keep-pass')
+
+    def test_csv_колонка_прокси(self):
+        with tempfile.TemporaryDirectory() as raw:
+            folder = Path(raw)
+            path = folder / 'proxy.csv'
+            path.write_text(
+                'email,proxy\n'
+                'px@x.com,user:pass@5.6.7.8:3128\n'
+                'bad@x.com,5.6.7.8\n',
+                encoding='utf-8',
+            )
+            report = import_csv(path)
+            proxy = AccountProxy.objects.get(account__email='px@x.com')
+            self.assertEqual((proxy.host, proxy.port, proxy.login, proxy.password), ('5.6.7.8', 3128, 'user', 'pass'))
+            self.assertFalse(AccountProxy.objects.filter(account__email='bad@x.com').exists())
+            self.assertEqual(report.summary['accounts'], 2)
+            self.assertEqual([item['kind'] for item in report.unresolved], ['account_bad_proxy'])
+            empty_path = folder / 'empty.csv'
+            empty_path.write_text('email,proxy\npx@x.com,\n', encoding='utf-8')
+            import_csv(empty_path)
+            self.assertTrue(AccountProxy.objects.filter(account__email='px@x.com').exists())
+
+    def test_csv_лист_с_колонками_proxy_web(self):
+        with tempfile.TemporaryDirectory() as raw:
+            path = Path(raw) / 'sheet.csv'
+            path.write_text(
+                'Name,birth_date,first_name,last_name,ea_login,psn_login,ea_password,'
+                'em_password,psn_password,ea_rescodes,ea_gauth,proxy_web,proxy_port,'
+                'proxy_log,proxy_pass,,comment\n'
+                'one@x.com,,,,,,secret-pass,,,,JBSWY3DPEHPK3PXP,*.ea.com,,,,,\n'
+                'two@x.com,,,,,,keep-pass,,,,MFRGGZDFMZTWQ2LK,185.91.127.103,10002,user,pass,,заметка\n',
+                encoding='utf-8',
+            )
+            report = import_csv(path)
+            self.assertEqual(report.summary['accounts'], 2)
+            self.assertEqual(report.unresolved, [])
+            first = Account.objects.get(email='one@x.com')
+            self.assertEqual(first.login_secret.ea_password, 'secret-pass')
+            self.assertEqual(first.login_secret.totp_seed, 'JBSWY3DPEHPK3PXP')
+            self.assertFalse(AccountProxy.objects.filter(account=first).exists())
+            proxy = AccountProxy.objects.get(account__email='two@x.com')
+            self.assertEqual(
+                (proxy.host, proxy.port, proxy.login, proxy.password),
+                ('185.91.127.103', 10002, 'user', 'pass'),
+            )
+
+    def test_разбор_строки_прокси(self):
+        self.assertEqual(
+            parse_proxy_line('http://1.2.3.4:8000:u:p'),
+            {'host': '1.2.3.4', 'port': 8000, 'login': 'u', 'password': 'p'},
+        )
+        self.assertEqual(
+            parse_proxy_line('proxy.example.com:80'),
+            {'host': 'proxy.example.com', 'port': 80, 'login': '', 'password': ''},
+        )
+        self.assertEqual(parse_proxy_line('u:p@h.com:1')['login'], 'u')
+        for line in ('', '1.2.3.4', '1.2.3.4:0', '1.2.3.4:99999', '1.2.3.4:x:u:p', 'a:b:c', ':p@h:1'):
+            with self.assertRaises(ValueError):
+                parse_proxy_line(line)
 
     def test_csv_позиционный_как_лист_акки_еа(self):
         with tempfile.TemporaryDirectory() as raw:

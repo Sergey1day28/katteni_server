@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from farm_core.models import (
     Account,
+    AccountProxy,
     AgentCommand,
     Folder,
     MarketFilter,
@@ -596,6 +597,29 @@ class ConsoleTests(TestCase):
         self.assertFalse(
             SbcAssignment.objects.filter(account=account, state=SbcAssignment.STATE_ACTIVE).exists()
         )
+
+    def test_карточка_пишет_и_снимает_прокси(self):
+        account = Account.objects.get(email='a@b.com')
+        saved = self.client.post(
+            '/farm/accounts/%s/' % account.id,
+            {'action': 'save_proxy', 'proxy_line': '1.2.3.4:8000:user:pa:ss'},
+        )
+        self.assertContains(saved, 'Прокси записан')
+        self.assertContains(saved, '1.2.3.4:8000:user:pa:ss')
+        proxy = AccountProxy.objects.get(account=account)
+        self.assertEqual((proxy.host, proxy.port, proxy.login, proxy.password), ('1.2.3.4', 8000, 'user', 'pa:ss'))
+        bad = self.client.post(
+            '/farm/accounts/%s/' % account.id,
+            {'action': 'save_proxy', 'proxy_line': '1.2.3.4:нет'},
+        )
+        self.assertContains(bad, 'Прокси не записан')
+        self.assertTrue(AccountProxy.objects.filter(account=account).exists())
+        cleared = self.client.post(
+            '/farm/accounts/%s/' % account.id,
+            {'action': 'save_proxy', 'proxy_line': ''},
+        )
+        self.assertContains(cleared, 'Прокси снят')
+        self.assertFalse(AccountProxy.objects.filter(account=account).exists())
 
     def _api(self, route, payload):
         return self.client.post(

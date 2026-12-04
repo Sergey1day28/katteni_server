@@ -12,6 +12,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
+from farm_core.account_proxy import save_account_proxy
 from farm_core.agent_queue import enqueue_close, enqueue_open, enqueue_stop_chrome
 from farm_core.catalog_forms import (
     add_template_to_set,
@@ -56,6 +57,7 @@ from farm_core.mode_catalog import (
 from farm_core.mode_labels import parse_modes_text
 from farm_core.models import (
     Account,
+    AccountProxy,
     AgentCommand,
     DailyMetric,
     Folder,
@@ -552,6 +554,13 @@ def account_page(request, account_id):
             payload = request.POST.get('snipe_payload') or ''
             SnipeSettingsDoc.write(payload, updated_by=request.user.username)
             message = 'Настройки снайпа записаны для всех аккаунтов'
+        elif action == 'save_proxy':
+            try:
+                saved = save_account_proxy(account, request.POST.get('proxy_line'))
+                message = 'Прокси записан' if saved else 'Прокси снят'
+            except ValueError as error:
+                message = 'Прокси не записан: %s' % error
+    proxy = AccountProxy.objects.filter(account=account).first()
     assignment = SbcAssignment.objects.filter(
         account=account,
         state=SbcAssignment.STATE_ACTIVE,
@@ -577,6 +586,7 @@ def account_page(request, account_id):
         'snipe': snipe,
         'last_run': last_run,
         'account_count': Account.objects.count(),
+        'proxy_line': proxy.as_line() if proxy else '',
     })
 
 

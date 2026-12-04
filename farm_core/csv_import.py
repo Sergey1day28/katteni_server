@@ -3,14 +3,21 @@ import io
 import logging
 from pathlib import Path
 
+from farm_core.account_proxy import parse_proxy_line, save_account_proxy
 from farm_core.models import Account, AccountLoginSecret, ImportReport
 
 
 EMAIL_KEYS = frozenset({'email', 'account_email', 'почта', 'e-mail', 'e_mail'})
-TOTP_KEYS = frozenset({'totp', 'totp_seed', 'ea_auth', 'auth', 'code_ea', 'k'})
+TOTP_KEYS = frozenset({'totp', 'totp_seed', 'ea_auth', 'ea_gauth', 'auth', 'code_ea', 'k'})
 NAME_KEYS = frozenset({'name', 'account_name', 'имя'})
 EA_ID_KEYS = frozenset({'ea_account_id', 'account_id', 'ea_id'})
 PASSWORD_KEYS = frozenset({'password', 'ea_password', 'pass', 'пароль'})
+PROXY_KEYS = frozenset({'proxy', 'прокси'})
+PROXY_HOST_KEYS = frozenset({'proxy_web', 'proxy_host'})
+PROXY_PORT_KEYS = frozenset({'proxy_port'})
+PROXY_LOGIN_KEYS = frozenset({'proxy_log', 'proxy_login', 'proxy_user'})
+PROXY_PASS_KEYS = frozenset({'proxy_pass', 'proxy_password'})
+PROXY_PART_KEYS = ('proxy_host', 'proxy_port', 'proxy_login', 'proxy_password')
 SHEET_EMAIL_COL = 0
 SHEET_PASSWORD_COL = 6
 SHEET_TOTP_COL = 10
@@ -46,8 +53,9 @@ def _import_rows(rows, source_name):
         mapping = header_map
         data_rows = rows[1:]
         start_line = 2
-    elif header_map:
+    elif _named_header(header_map):
         mapping = _sheet_mapping()
+        _copy_header_fields(mapping, header_map)
         data_rows = rows[1:]
         start_line = 2
     else:
@@ -93,7 +101,67 @@ def _header_map(row):
             mapping['ea_id'] = index
         elif key in PASSWORD_KEYS:
             mapping['password'] = index
+        elif key in PROXY_KEYS:
+            mapping['proxy'] = index
+        elif key in PROXY_HOST_KEYS:
+            mapping['proxy_host'] = index
+        elif key in PROXY_PORT_KEYS:
+            mapping['proxy_port'] = index
+        elif key in PROXY_LOGIN_KEYS:
+            mapping['proxy_login'] = index
+        elif key in PROXY_PASS_KEYS:
+            mapping['proxy_password'] = index
+        elif not key:
+            mapping.setdefault('proxy_blanks', []).append(index)
     return mapping
+
+
+def _named_header(header_map):
+    return any(key != 'proxy_blanks' for key in header_map)
+
+
+def _copy_header_fields(mapping, header_map):
+    if 'totp' in header_map:
+        mapping['totp'] = header_map['totp']
+    if 'password' in header_map:
+        mapping['password'] = header_map['password']
+    if 'proxy' in header_map:
+        mapping['proxy'] = header_map['proxy']
+    for key in PROXY_PART_KEYS:
+        if key in header_map:
+            mapping[key] = header_map[key]
+    if header_map.get('proxy_blanks'):
+        mapping['proxy_blanks'] = header_map['proxy_blanks']
+
+
+def _proxy_line(row, mapping):
+    host = _cell(row, mapping.get('proxy_host'))
+    port = _cell(row, mapping.get('proxy_port'))
+    login = _cell(row, mapping.get('proxy_login'))
+    password = _cell(row, mapping.get('proxy_password'))
+    if host and port:
+        if login or password:
+            candidate = '%s:%s:%s:%s' % (host, port, login, password)
+        else:
+            candidate = '%s:%s' % (host, port)
+        try:
+            parse_proxy_line(candidate)
+            return candidate
+        except ValueError:
+            logging.info('Колонки прокси не разобрались, ищу строку целиком')
+    full = _cell(row, mapping.get('proxy'))
+    if full:
+        return full
+    for index in mapping.get('proxy_blanks') or []:
+        cell = _cell(row, index)
+        if not cell:
+            continue
+        try:
+            parse_proxy_line(cell)
+        except ValueError:
+            continue
+        return cell
+    return ''
 
 
 def _cell(row, index):
@@ -181,6 +249,17 @@ def _upsert_row(row, mapping, line, unresolved):
             account=account,
             defaults=defaults,
         )
+    proxy_line = _proxy_line(row, mapping)
+    if proxy_line:
+        try:
+            save_account_proxy(account, proxy_line)
+        except ValueError as error:
+            unresolved.append({
+                'kind': 'account_bad_proxy',
+                'line': line,
+                'email': email,
+                'reason': str(error),
+            })
     logging.info('Импорт CSV: аккаунт %s', email)
     return True
 
