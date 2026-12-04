@@ -229,10 +229,11 @@ def account_snapshot(body):
     if session.account_id is None:
         raise ApiError('bad_request', 'Аккаунт ещё не привязан')
     snap = body.get('snapshot') or {}
+    coins = snap.get('coins')
     AccountSnapshot.objects.update_or_create(
         account=session.account,
         defaults={
-            'coins': snap.get('coins'),
+            'coins': coins,
             'packs_count': snap.get('packs_count'),
             'market_limit': snap.get('market_limit'),
             'market_reset_hour': snap.get('market_reset_hour'),
@@ -240,6 +241,10 @@ def account_snapshot(body):
             'taken_at': timezone.now(),
         },
     )
+    if isinstance(coins, int) and not isinstance(coins, bool):
+        session.account.balance = coins
+        session.account.save(update_fields=['balance'])
+        logging.info('Баланс %s: %s', session.account.email, coins)
     return {}
 
 

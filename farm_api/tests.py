@@ -361,3 +361,25 @@ class ApiV1Tests(TestCase):
         self.assertEqual(TrafficUse.objects.count(), 1)
         self.account.refresh_from_db()
         self.assertFalse(self.account.ban)
+
+    def test_снимок_пишет_баланс_и_связь_уже_есть(self):
+        session = self._start_run_session('a@b.com', 10011)
+        self.assertIsNone(self.account.linked_at)
+        bound = self._post('session/bind', {
+            'session': session,
+            'ea_account_id': 10011,
+            'coins': 1500,
+        })
+        self.assertTrue(bound.json()['ok'])
+        self.account.refresh_from_db()
+        self.assertIsNotNone(self.account.linked_at)
+        self.assertEqual(self.account.balance, 1500)
+        self.assertEqual(Account.objects.filter(email='a@b.com').count(), 1)
+        snap = self._post('account/snapshot', {
+            'session': session,
+            'snapshot': {'coins': 2200},
+        })
+        self.assertTrue(snap.json()['ok'])
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.balance, 2200)
+        self.assertEqual(self.account.snapshot.coins, 2200)
