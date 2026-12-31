@@ -25,13 +25,15 @@ from farm_core.models import (
     NotifyOutbox,
     RunEntry,
     SbcAssignment,
+    SbcAttempt,
     SbcSet,
     SbcSetItem,
     SbcTemplate,
     SnipeSettingsDoc,
 )
 from farm_core.day_report import record_day_action
-from farm_core.sbc import record_attempt
+from farm_core.folder_sbc import send_bot_list
+from farm_core.sbc import finish_assignment, finish_collected, record_attempt
 from farm_core.traffic import record_traffic_use
 from farm_core.telegram_send import send_auto_buy
 
@@ -289,12 +291,11 @@ def sbc_list(body):
 def sbc_finish(body):
     session = _session(body)
     assignment_id = body.get('assignment_id')
-    query = SbcAssignment.objects.filter(state=SbcAssignment.STATE_ACTIVE)
-    if session.account_id:
-        query = query.filter(account=session.account)
-    if assignment_id:
-        query = query.filter(id=assignment_id)
-    query.update(state=SbcAssignment.STATE_FINISHED, finished_at=timezone.now())
+    if not session.account_id:
+        logging.warning('СБЧ не закрыты: сессия %s без аккаунта', session.id)
+        return {}
+    if finish_assignment(session.account, assignment_id):
+        logging.info('Аккаунт %s закрыл список СБЧ', session.account.email)
     return {}
 
 
@@ -696,6 +697,19 @@ def _sbc_item(template, priority):
     }
 
 
+def _apply_sbc_list(account, event, data):
+    if account is None:
+        raise ApiError('bad_request', 'Нет аккаунта')
+    entries = data.get('items')
+    sent_at = parse_datetime(str(event.get('at') or ''))
+    if not isinstance(entries, list) or sent_at is None or timezone.is_naive(sent_at):
+        raise ApiError('bad_request', 'Нужны items и время отправки')
+    refusal = send_bot_list(account, data.get('priority') is True, entries, sent_at)
+    if refusal:
+        logging.warning('Список СБЧ с бота %s не принят: %s', account.email, refusal)
+        raise ApiError('sbc_list_refused', refusal)
+
+
 def _apply_day_action(account, event, data):
     if account is None:
         raise ApiError('bad_request', 'Нет аккаунта')
@@ -748,17 +762,33 @@ def _apply_event(session, event, client_ip=''):
     if kind == 'sbc.attempt':
         if account is None:
             raise ApiError('bad_request', 'Нет аккаунта')
+        name = str(data.get('name') or data.get('sbc_name') or '').strip()
+        if not name:
+            raise ApiError('bad_request', 'Нужно имя СБЧ')
+        outcome = data.get('outcome')
+        if outcome not in SbcAttempt.OUTCOMES:
+            outcome = SbcAttempt.OUTCOME_FAILED
         occurred = parse_datetime(str(event.get('at') or '')) or timezone.now()
         record_attempt(
             account,
             str(event.get('id')),
-            data.get('name') or data.get('sbc_name') or '',
-            data.get('outcome') or 'failed',
+            name[:200],
+            outcome,
             occurred,
             priority=bool(data.get('priority')),
-            reason=data.get('reason') or '',
-            challenge_id=str(data.get('challenge_id') or ''),
+            reason=str(data.get('reason') or '')[:200],
+            challenge_id=str(data.get('challenge_id') or '')[:64],
         )
+        return
+    if kind == 'sbc.send_list':
+        _apply_sbc_list(account, event, data)
+        return
+    if kind == 'sbc.list_done':
+        if account is None:
+            raise ApiError('bad_request', 'Нет аккаунта')
+        names = data.get('names')
+        names = names if isinstance(names, list) else []
+        finish_collected(account, [str(name).strip()[:200] for name in names])
         return
     if kind == 'account.flag':
         if account is None:

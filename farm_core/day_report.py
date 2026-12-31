@@ -98,7 +98,8 @@ def record_day_action(account, client_event_id, data, day, occurred_at):
     except IntegrityError:
         logger.info('Действие суток %s уже записано', client_event_id)
         return DailyAction.objects.get(client_event_id=client_event_id), False
-    _record_sbc_attempts(account, client_event_id, action.payload.get('attempts') or [], occurred_at)
+    if payload.get('attempts_reported') is not True:
+        _record_sbc_attempts(account, client_event_id, action.payload.get('attempts') or [], occurred_at)
     logger.info(
         'Сутки %s: %s, карт %s (продаваемых %s, непродаваемых %s), трафик %s байт',
         account.email,

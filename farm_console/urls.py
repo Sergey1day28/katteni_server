@@ -1,5 +1,6 @@
 from django.urls import path
 
+from farm_console.sbc_views import sbc_page
 from farm_console.views import (
     account_page,
     account_traffic_page,
@@ -20,7 +21,6 @@ from farm_console.views import (
     login_view,
     logout_view,
     pc_page,
-    sbc_week_page,
     schedule_page,
 )
 
@@ -43,7 +43,7 @@ urlpatterns = [
     path('accounts/<int:account_id>/', account_page, name='farm-account'),
     path('accounts/<int:account_id>/traffic/', account_traffic_page, name='farm-account-traffic'),
     path('filters/', filters_page, name='farm-filters'),
-    path('sbc/', sbc_week_page, name='farm-sbc-week'),
+    path('sbc/', sbc_page, name='farm-sbc'),
     path('errors/', errors_page, name='farm-errors'),
     path('import/', import_page, name='farm-import'),
 ]

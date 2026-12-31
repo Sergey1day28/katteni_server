@@ -74,6 +74,10 @@ ACTION_CARDS = (
                 'key': 'sbcOnlyClubStorage',
                 'title': KEY_TITLES['sbcOnlyClubStorage'],
             },
+            {
+                'key': 'openPackAfterEachSbc',
+                'title': KEY_TITLES['openPackAfterEachSbc'],
+            },
         ),
     },
     {

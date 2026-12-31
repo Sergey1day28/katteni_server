@@ -1,0 +1,143 @@
+{% extends "farm_console/base.html" %}
+{% load humanize %}
+{% block title %}Сбор СБЧ{% endblock %}
+{% block content %}
+<h1>Сбор СБЧ</h1>
+<form method="get" class="card">
+  <div class="form-grid">
+    <label>Период
+      <select name="period">
+        {% for key, title in periods %}<option value="{{ key }}"{% if key == period %} selected{% endif %}>{{ title }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Папка
+      <select name="folder">
+        <option value="">все аккаунты</option>
+        {% for item in folders %}<option value="{{ item.id }}"{% if item == chosen_folder %} selected{% endif %}>{{ item.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Набор СБЧ
+      <select name="set">
+        <option value="">любой</option>
+        {% for item in sets %}<option value="{{ item.id }}"{% if item == chosen_set %} selected{% endif %}>{{ item.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Кого показать
+      <select name="mode">
+        {% for key, title in modes %}<option value="{{ key }}"{% if key == mode %} selected{% endif %}>{{ title }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Статус
+      <select name="state">
+        <option value="">любой</option>
+        {% for key, title in states %}<option value="{{ key }}"{% if key == state %} selected{% endif %}>{{ title }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Причина
+      <select name="reason">
+        <option value="">любая</option>
+        {% for key, title in reasons %}<option value="{{ key }}"{% if key == reason %} selected{% endif %}>{{ title }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Сортировка
+      <select name="sort">
+        {% for key, title in sorts %}<option value="{{ key }}"{% if key == sort %} selected{% endif %}>{{ title }}</option>{% endfor %}
+      </select>
+    </label>
+  </div>
+  {% if names %}
+  <details{% if picked %} open{% endif %}>
+    <summary>Отдельные СБЧ{% if picked %}: {{ picked|length }}{% endif %}</summary>
+    <div class="row" style="margin-top:8px">
+      {% for name in names %}
+      <label><input type="checkbox" name="sbc" value="{{ name }}"{% if name in picked %} checked{% endif %}> {{ name }}</label>
+      {% endfor %}
+    </div>
+  </details>
+  {% endif %}
+  <div class="row" style="margin-top:10px">
+    <label><input type="checkbox" name="priority" value="1"{% if priority %} checked{% endif %}> только приоритетные</label>
+    <button type="submit" class="btn-primary">Показать</button>
+    <a href="{% url 'farm-sbc' %}">Сбросить</a>
+  </div>
+</form>
+
+<h2>По каждой СБЧ</h2>
+<div class="table-wrap">
+<table>
+  <tr><th>СБЧ</th><th>Всего</th><th>Собрали</th><th>Не смогли</th><th>Не пробовали</th><th>Нет на хабе</th><th>Частая причина</th></tr>
+  {% for row in summary %}
+  <tr>
+    <td>{{ row.name }}{% if row.priority %} <span class="badge ok">приоритет</span>{% endif %}</td>
+    <td><a href="{{ row.links.total }}">{{ row.total }}</a></td>
+    <td>{% if row.collected %}<a class="ok" href="{{ row.links.collected }}">{{ row.collected }}</a>{% else %}<span class="muted">0</span>{% endif %}</td>
+    <td>{% if row.failed %}<a class="danger" href="{{ row.links.failed }}">{{ row.failed }}</a>{% else %}<span class="muted">0</span>{% endif %}</td>
+    <td>{% if row.waiting %}<a class="warn" href="{{ row.links.waiting }}">{{ row.waiting }}</a>{% else %}<span class="muted">0</span>{% endif %}</td>
+    <td>{% if row.missing %}<a href="{{ row.links.missing }}">{{ row.missing }}</a>{% else %}<span class="muted">0</span>{% endif %}</td>
+    <td>{{ row.top_reason|default:"—" }}</td>
+  </tr>
+  {% empty %}
+  <tr><td colspan="7" class="muted">Нет ни назначенных СБЧ, ни результатов за этот период</td></tr>
+  {% endfor %}
+</table>
+</div>
+
+<h2 id="accounts">Аккаунты: {{ rows|length }}</h2>
+<form method="post" action="{{ request.get_full_path }}">
+  {% csrf_token %}
+  {% if rows %}
+  <div class="toolbar">
+    <button name="action" value="open">Открыть выбранные</button>
+    <button name="action" value="resend">Отправить СБЧ повторно</button>
+    <input name="name" placeholder="Имя новой папки" maxlength="90" size="24">
+    <button name="action" value="folder">Собрать в папку</button>
+  </div>
+  {% endif %}
+  <div class="table-wrap">
+  <table>
+    <tr>
+      <th><input type="checkbox" id="pick-all" aria-label="выбрать все"></th>
+      <th>Аккаунт</th><th>Собрано</th><th>Не собрано и почему</th><th>Последняя попытка</th><th>Баланс</th>
+    </tr>
+    {% for row in rows %}
+    <tr>
+      <td><input type="checkbox" name="account_id" value="{{ row.account.id }}" aria-label="{{ row.account }}"></td>
+      <td><a href="{% url 'farm-account' row.account.id %}">{% include "farm_console/account_status.html" with account=row.account %}</a></td>
+      <td>
+        {{ row.done|length }} из {{ row.total }}
+        {% if row.done %}
+        <details class="card-list"><summary class="muted">какие</summary>
+          <ul>{% for cell in row.done %}<li>{{ cell.name }}, {{ cell.collected_at|date:"d.m H:i" }}{% if cell.submits > 1 %}, сдач: {{ cell.submits }}{% endif %}</li>{% endfor %}</ul>
+        </details>
+        {% endif %}
+      </td>
+      <td>
+        {% for cell in row.left %}
+        <div>
+          {% include "farm_console/sbc_state.html" %} {{ cell.name }}{% if cell.reason %}: {{ cell.reason }}{% endif %}
+          {% if cell.tries > 1 %}<span class="muted">попыток: {{ cell.tries }}</span>{% endif %}
+          {% if cell.before_at %}<span class="muted">раньше собрал {{ cell.before_at|date:"d.m.Y" }}</span>{% endif %}
+        </div>
+        {% empty %}<span class="ok">всё собрано</span>{% endfor %}
+      </td>
+      <td>{{ row.last_at|date:"d.m H:i"|default:"—" }}</td>
+      <td>{{ row.account.balance|intcomma }}</td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="6" class="muted">Под этот отбор никто не подходит</td></tr>
+    {% endfor %}
+  </table>
+  </div>
+</form>
+<script>
+(function () {
+  var all = document.getElementById('pick-all');
+  if (!all) return;
+  all.addEventListener('change', function () {
+    document.querySelectorAll('input[name="account_id"]').forEach(function (box) {
+      box.checked = all.checked;
+    });
+  });
+})();
+</script>
+{% endblock %}

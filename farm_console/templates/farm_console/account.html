@@ -42,6 +42,41 @@
 <p>Последний круг:
   {% if last_run %}{{ last_run.run.folder.name }}, {{ last_run.state }}, закрыт {{ last_run.closed_at|default:"ещё открыт" }}{% else %}не открывался{% endif %}
 </p>
+<h2>Сбор СБЧ</h2>
+<div class="table-wrap">
+<table>
+  <tr><th>СБЧ</th><th>Статус</th><th>Причина</th><th>Попыток</th><th>Последняя попытка</th></tr>
+  {% for cell in sbc_cells %}
+  <tr>
+    <td>{{ cell.name }}{% if cell.priority %} <span class="badge ok">приоритет</span>{% endif %}</td>
+    <td>{% include "farm_console/sbc_state.html" %}{% if cell.submits > 1 %} сдач: {{ cell.submits }}{% endif %}</td>
+    <td>{{ cell.reason|default:"—" }}{% if cell.before_at %} <span class="muted">раньше собрал {{ cell.before_at|date:"d.m.Y" }}</span>{% endif %}</td>
+    <td>{{ cell.tries }}</td>
+    <td>{{ cell.last_at|date:"d.m H:i"|default:"—" }}</td>
+  </tr>
+  {% empty %}
+  <tr><td colspan="5" class="muted">СБЧ не назначены, результатов нет</td></tr>
+  {% endfor %}
+</table>
+</div>
+{% if sbc_history %}
+<details class="card">
+  <summary>История попыток СБЧ: последние {{ sbc_history|length }}</summary>
+  <div class="table-wrap">
+  <table>
+    <tr><th>Когда</th><th>СБЧ</th><th>Итог</th><th>Причина</th></tr>
+    {% for item in sbc_history %}
+    <tr>
+      <td>{{ item.at|date:"d.m.Y H:i" }}</td>
+      <td>{{ item.name }}</td>
+      <td class="{% if item.collected %}ok{% else %}warn{% endif %}">{{ item.title }}</td>
+      <td>{{ item.reason|default:"—" }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+</details>
+{% endif %}
 <h2>Неделя</h2>
 <div class="table-wrap">
 <table>

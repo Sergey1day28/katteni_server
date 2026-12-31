@@ -6,6 +6,19 @@ from farm_core.mode_labels import normalize_modes, parse_mode_line, parse_modes_
 
 
 class ModeCatalogTests(SimpleTestCase):
+    def test_паки_после_сбч_только_вместе_со_сбором(self):
+        post = QueryDict(mutable=True)
+        post['mode_openPackAfterEachSbc'] = '1'
+        self.assertEqual(modes_from_post(post), [])
+        post['mode_collectSBC'] = '1'
+        keys = [item['key'] for item in modes_from_post(post)]
+        self.assertIn('openPackAfterEachSbc', keys)
+        text = modes_to_text(modes_from_post(post))
+        self.assertIn('Открывать паки после каждого собранного СБЧ+', text)
+        parsed = parse_mode_line('Открывать паки после каждого собранного СБЧ+')
+        self.assertEqual(parsed['key'], 'openPackAfterEachSbc')
+        self.assertIsNone(parsed['value'])
+
     def test_условия_сбч_без_действия_не_пишем(self):
         post = QueryDict(mutable=True)
         post['mode_useBronze200ForSbc'] = '1'

@@ -97,6 +97,13 @@ class SbcTemplate(models.Model):
 class SbcSet(models.Model):
     name = models.CharField(max_length=200, unique=True)
     common = models.BooleanField(default=False)
+    own_folder = models.OneToOneField(
+        'Folder',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='own_sbc_set',
+    )
     version = models.IntegerField(default=1)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -134,6 +141,7 @@ class SbcAssignment(models.Model):
     STATE_ACTIVE = 'active'
     STATE_FINISHED = 'finished'
     STATE_REPLACED = 'replaced'
+    STATE_CLEARED = 'cleared'
 
     account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name='sbc_assignments')
     sbc_set = models.ForeignKey(SbcSet, on_delete=models.CASCADE, related_name='assignments')
@@ -142,6 +150,7 @@ class SbcAssignment(models.Model):
     state = models.CharField(max_length=16, default=STATE_ACTIVE)
     assigned_at = models.DateTimeField(auto_now_add=True)
     finished_at = models.DateTimeField(null=True, blank=True)
+    finished_items = models.JSONField(default=list)
 
     class Meta:
         constraints = [
@@ -156,6 +165,10 @@ class SbcAssignment(models.Model):
 class SbcAttempt(models.Model):
     OUTCOME_COLLECTED = 'collected'
     OUTCOME_FAILED = 'failed'
+    OUTCOME_MISSING = 'missing'
+    OUTCOME_SKIPPED = 'skipped'
+    OUTCOMES = (OUTCOME_COLLECTED, OUTCOME_FAILED, OUTCOME_MISSING, OUTCOME_SKIPPED)
+    REASON_DONE_ON_HUB = 'уже собран на хабе'
 
     account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name='sbc_attempts')
     occurred_at = models.DateTimeField()
@@ -167,6 +180,11 @@ class SbcAttempt(models.Model):
     client_event_id = models.CharField(max_length=64, unique=True)
     assignment = models.ForeignKey(SbcAssignment, null=True, blank=True, on_delete=models.SET_NULL)
     template = models.ForeignKey(SbcTemplate, null=True, blank=True, on_delete=models.SET_NULL)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['account', 'occurred_at'], name='sbc_attempt_account_time'),
+        ]
 
 
 class TrafficUse(models.Model):

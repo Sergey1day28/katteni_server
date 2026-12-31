@@ -31,6 +31,7 @@ from farm_core.models import (
 )
 from farm_core.circle import start_folder
 from farm_core.folder_filter import default_filter, replace_members
+from farm_core.sbc import clear_assignment, resend_sets
 from farm_core.tokens import hash_token
 
 
@@ -787,6 +788,7 @@ class ConsoleTests(TestCase):
             'percent-0': '90',
             'priority': '1',
             'maxRatingForSolver': '82',
+            'crystalOverflow': '50',
         })
         self.assertContains(response, 'Плитка «Gold» сохранена')
         self.assertContains(response, 'Чужие')
@@ -796,6 +798,7 @@ class ConsoleTests(TestCase):
         self.assertEqual(template.payload['sbc']['data']['filters'][0]['rating']['min'], 81)
         self.assertEqual(template.payload['sbc']['data']['filters'][0]['title'], 'лига')
         self.assertEqual(template.payload['sbc']['data']['maxRatingForSolver'], 82)
+        self.assertEqual(template.payload['sbc']['data']['crystalOverflow'], 50)
         self.assertTrue(SbcSetItem.objects.get(sbc_set=first, template=template).priority)
         self.assertFalse(SbcSetItem.objects.get(sbc_set=second, template=template).priority)
         first.refresh_from_db()
@@ -903,6 +906,7 @@ class ConsoleTests(TestCase):
             'max-0': '84',
             'percent-0': '90',
             'maxRatingForSolver': '82',
+            'crystalOverflow': '50',
         })
         self.assertContains(response, 'Шаблон «Gold» сохранён')
         self.assertContains(response, 'value="81"')
@@ -910,6 +914,7 @@ class ConsoleTests(TestCase):
         self.assertEqual(template.version, 2)
         self.assertEqual(template.payload['sbc']['data']['filters'][0]['rating']['min'], 81)
         self.assertEqual(template.payload['sbc']['data']['maxRatingForSolver'], 82)
+        self.assertEqual(template.payload['sbc']['data']['crystalOverflow'], 50)
 
     def test_шаблон_собирается_в_набор_папки(self):
         template = SbcTemplate.objects.create(name='Gold', payload={'sbc': {'data': {}}}, version=1)
@@ -1047,6 +1052,228 @@ class ConsoleTests(TestCase):
         self.assertContains(listing, 'Ночной')
         self.assertContains(listing, 'Ночь')
 
+    def _folder_with_accounts(self, name='Ночь'):
+        first = Account.objects.get(email='a@b.com')
+        second = Account.objects.create(email='second@b.com')
+        folder = Folder.objects.create(name=name, filter=default_filter())
+        replace_members(folder, [first, second])
+        return folder, first, second
+
+    def _active_set_ids(self, *accounts):
+        return [
+            SbcAssignment.objects.get(account=account, state=SbcAssignment.STATE_ACTIVE).sbc_set_id
+            for account in accounts
+        ]
+
+    def test_сбч_папки_уходят_всем_аккаунтам(self):
+        gold = SbcTemplate.objects.create(name='Gold', payload={'a': 1})
+        silver = SbcTemplate.objects.create(name='Silver', payload={'b': 2})
+        SbcTemplate.objects.create(name='Bronze')
+        folder, first, second = self._folder_with_accounts()
+        outsider = Account.objects.create(email='out@b.com')
+        url = '/farm/folders/%s/' % folder.id
+        sent = self.client.post(url, {
+            'action': 'send_sbc',
+            'sbc_choice': ['%s:1' % gold.id, '%s:0' % silver.id, ''],
+        })
+        self.assertContains(sent, 'СБЧ отправлены на все аккаунты папки: 2')
+        self.assertContains(sent, 'сейчас на аккаунтах: 2 из 2')
+        self.assertContains(sent, 'value="%s:1" selected' % gold.id)
+        self.assertContains(sent, 'value="%s:0" selected' % silver.id)
+        folder.refresh_from_db()
+        self.assertEqual(self._active_set_ids(first, second), [folder.sbc_set_id] * 2)
+        self.assertFalse(SbcAssignment.objects.filter(account=outsider).exists())
+        session = self._api('session/start', {'email': 'second@b.com'}).json()['data']['session']
+        items = self._api('sbc/list', {'session': session}).json()['data']['items']
+        self.assertEqual(
+            [(item['name'], item['priority']) for item in items],
+            [('Gold', True), ('Silver', False)],
+        )
+
+    def test_повторная_отправка_возвращает_сбч_собравшим(self):
+        gold = SbcTemplate.objects.create(name='Gold')
+        folder, first, second = self._folder_with_accounts()
+        url = '/farm/folders/%s/' % folder.id
+        body = {'action': 'send_sbc', 'sbc_choice': ['%s:1' % gold.id]}
+        self.client.post(url, body)
+        session = self._api('session/start', {'email': 'a@b.com'}).json()['data']['session']
+        old_id = self._api('sbc/list', {'session': session}).json()['data']['assignment']['id']
+        self._api('sbc/finish', {'session': session, 'assignment_id': old_id})
+        page = self.client.get(url)
+        self.assertContains(page, 'сейчас на аккаунтах: 1 из 2')
+        again = self.client.post(url, body)
+        self.assertContains(again, 'сейчас на аккаунтах: 2 из 2')
+        self._api('sbc/finish', {'session': session, 'assignment_id': old_id})
+        folder.refresh_from_db()
+        self.assertEqual(self._active_set_ids(first, second), [folder.sbc_set_id] * 2)
+
+    def test_правка_сбч_папки_не_меняет_общий_набор(self):
+        gold = SbcTemplate.objects.create(name='Gold')
+        silver = SbcTemplate.objects.create(name='Silver')
+        shared = SbcSet.objects.create(name='Вечер')
+        SbcSetItem.objects.create(sbc_set=shared, template=gold, priority=True)
+        folder, _first, _second = self._folder_with_accounts()
+        folder.sbc_set = shared
+        folder.save(update_fields=['sbc_set'])
+        other = Folder.objects.create(name='Утро', filter=default_filter(), sbc_set=shared)
+        url = '/farm/folders/%s/' % folder.id
+        self.client.post(url, {'action': 'save_sbc', 'sbc_choice': ['%s:1' % gold.id]})
+        folder.refresh_from_db()
+        self.assertEqual(folder.sbc_set_id, shared.id)
+        self.client.post(url, {'action': 'save_sbc', 'sbc_choice': ['%s:1' % silver.id]})
+        folder.refresh_from_db()
+        other.refresh_from_db()
+        self.assertEqual(folder.sbc_set.own_folder_id, folder.id)
+        self.assertEqual(other.sbc_set_id, shared.id)
+        self.assertEqual([item.template_id for item in shared.items.all()], [gold.id])
+        self.assertEqual([item.template_id for item in folder.sbc_set.items.all()], [silver.id])
+        self.assertFalse(SbcAssignment.objects.exists())
+        refused = self.client.post('/farm/filters/', {
+            'action': 'attach_set',
+            'sbc_set_id': str(folder.sbc_set_id),
+            'folder_id': str(other.id),
+        })
+        self.assertContains(refused, 'привязать его нельзя')
+        other.refresh_from_db()
+        self.assertEqual(other.sbc_set_id, shared.id)
+
+    def test_пустой_список_снимает_сбч_с_папки(self):
+        gold = SbcTemplate.objects.create(name='Gold')
+        folder, _first, _second = self._folder_with_accounts()
+        url = '/farm/folders/%s/' % folder.id
+        self.client.post(url, {'action': 'send_sbc', 'sbc_choice': ['%s:1' % gold.id]})
+        refused = self.client.post(url, {'action': 'send_sbc', 'sbc_choice': ['', 'x:1', '999999:1']})
+        self.assertContains(refused, 'Выберите хотя бы одну СБЧ')
+        self.assertContains(refused, 'сейчас на аккаунтах: 2 из 2')
+        cleared = self.client.post(url, {'action': 'save_sbc', 'sbc_choice': ['']})
+        self.assertContains(cleared, 'СБЧ сняты с папки, аккаунтов: 2')
+        folder.refresh_from_db()
+        self.assertIsNone(folder.sbc_set_id)
+        self.assertFalse(SbcAssignment.objects.filter(state=SbcAssignment.STATE_ACTIVE).exists())
+
+    def _push(self, session, kind, data, at=None, event_id='evt-1'):
+        response = self._api('events/push', {
+            'session': session,
+            'events': [{
+                'id': event_id,
+                'type': kind,
+                'at': (at or timezone.now()).isoformat(),
+                'data': data,
+            }],
+        })
+        return response.json()['data']
+
+    def _bot_list(self, *names, rating=80, priority=True):
+        items = [
+            {'sbc': {'name': name, 'data': {'priority': priority, 'filters': [{'rating': rating}]}}}
+            for name in names
+        ]
+        return {'priority': priority, 'items': items}
+
+    def _bot_session(self, email='a@b.com'):
+        return self._api('session/start', {'email': email}).json()['data']['session']
+
+    def test_список_с_бота_уходит_всей_папке(self):
+        folder, first, second = self._folder_with_accounts('SBC ночь')
+        silver = SbcTemplate.objects.create(name='Silver')
+        old = SbcTemplate.objects.create(name='Old')
+        own = SbcSet.objects.create(name='Папка: SBC ночь', own_folder=folder)
+        SbcSetItem.objects.create(sbc_set=own, template=silver, priority=False)
+        SbcSetItem.objects.create(sbc_set=own, template=old, priority=True)
+        folder.sbc_set = own
+        folder.save(update_fields=['sbc_set'])
+        extra = Folder.objects.create(name='Другая', filter=default_filter())
+        replace_members(extra, [first])
+        sent_at = timezone.now()
+        pushed = self._push(self._bot_session(), 'sbc.send_list', self._bot_list('Gold', 'Icon'), sent_at)
+        self.assertEqual(pushed['accepted'], ['evt-1'])
+        folder.refresh_from_db()
+        extra.refresh_from_db()
+        self.assertIsNone(extra.sbc_set_id)
+        self.assertEqual(self._active_set_ids(first, second), [folder.sbc_set_id] * 2)
+        links = {item.template.name: item.priority for item in folder.sbc_set.items.all()}
+        self.assertEqual(links, {'Silver': False, 'Gold': True, 'Icon': True})
+        self.assertEqual(SbcAssignment.objects.get(account=second).assigned_at, sent_at)
+
+    def test_повтор_события_и_старый_список_не_затирают_новый(self):
+        folder, first, _second = self._folder_with_accounts()
+        session = self._bot_session()
+        sent_at = timezone.now()
+        self._push(session, 'sbc.send_list', self._bot_list('Gold', rating=80), sent_at)
+        self._push(session, 'sbc.list_done', {'names': ['Gold']}, event_id='evt-2')
+        self._push(session, 'sbc.send_list', self._bot_list('Gold', rating=80), sent_at)
+        late = self._push(
+            session, 'sbc.send_list', self._bot_list('Late'), sent_at - timedelta(hours=1), 'evt-3',
+        )
+        self.assertEqual(late['rejected'], [])
+        self.assertFalse(
+            SbcAssignment.objects.filter(account=first, state=SbcAssignment.STATE_ACTIVE).exists()
+        )
+        self.assertFalse(SbcTemplate.objects.filter(name='Late').exists())
+        self._push(session, 'sbc.send_list', self._bot_list('Gold', rating=85), event_id='evt-4')
+        folder.refresh_from_db()
+        self.assertEqual(self._active_set_ids(first), [folder.sbc_set_id])
+        gold = SbcTemplate.objects.get(name='Gold')
+        self.assertEqual(gold.payload['sbc']['data']['filters'][0]['rating'], 85)
+        self.assertEqual(gold.version, 2)
+
+    def test_список_закрывается_только_когда_сдан_целиком(self):
+        _folder, first, second = self._folder_with_accounts()
+        session = self._bot_session()
+        self._push(session, 'sbc.send_list', self._bot_list('Gold', 'Icon'))
+        self._push(session, 'sbc.list_done', {'names': ['Gold']}, event_id='evt-2')
+        self.assertEqual(len(self._active_set_ids(first, second)), 2)
+        self._push(session, 'sbc.list_done', {'names': ['Gold', 'Icon', 'Old']}, event_id='evt-3')
+        closed = SbcAssignment.objects.get(account=first)
+        self.assertEqual(closed.state, SbcAssignment.STATE_FINISHED)
+        self.assertEqual({item['name'] for item in closed.finished_items}, {'Gold', 'Icon'})
+        self.assertEqual(len(self._active_set_ids(second)), 1)
+
+    def test_неприоритетный_список_с_бота_становится_общим(self):
+        self._folder_with_accounts()
+        session = self._bot_session()
+        self._push(session, 'sbc.send_list', self._bot_list('Gold', 'Silver', priority=False))
+        self._push(session, 'sbc.send_list', self._bot_list('Silver', priority=False), event_id='evt-2')
+        self.assertFalse(SbcAssignment.objects.exists())
+        items = self._api('sbc/list', {'session': session}).json()['data']['items']
+        self.assertEqual([(item['name'], item['priority']) for item in items], [('Silver', False)])
+
+    def test_список_без_папки_или_без_имён_отклоняется(self):
+        session = self._bot_session()
+        refused = self._push(session, 'sbc.send_list', self._bot_list('Gold'))
+        self.assertEqual(refused['rejected'], [{'id': 'evt-1', 'code': 'sbc_list_refused'}])
+        self._folder_with_accounts()
+        empty = self._push(session, 'sbc.send_list', {'priority': True, 'items': [{}, 'x']})
+        self.assertEqual(empty['rejected'][0]['code'], 'sbc_list_refused')
+        self.assertFalse(SbcAssignment.objects.exists())
+
+    def test_удаление_папки_оставляет_сбч_на_аккаунтах(self):
+        gold = SbcTemplate.objects.create(name='Gold')
+        folder, first, second = self._folder_with_accounts()
+        url = '/farm/folders/%s/' % folder.id
+        self.client.post(url, {'action': 'send_sbc', 'sbc_choice': ['%s:1' % gold.id]})
+        self.client.post(url, {'action': 'delete'})
+        self.assertEqual(len(self._active_set_ids(first, second)), 2)
+        repeat = Folder.objects.create(name='Ночь', filter=default_filter())
+        self.client.post('/farm/folders/%s/' % repeat.id, {
+            'action': 'save_sbc',
+            'sbc_choice': ['%s:1' % gold.id],
+        })
+        repeat.refresh_from_db()
+        self.assertEqual(repeat.sbc_set.name, 'Папка: Ночь (2)')
+
+    def test_сессия_без_аккаунта_не_закрывает_чужие_сбч(self):
+        gold = SbcTemplate.objects.create(name='Gold')
+        folder, first, second = self._folder_with_accounts()
+        self.client.post('/farm/folders/%s/' % folder.id, {
+            'action': 'send_sbc',
+            'sbc_choice': ['%s:1' % gold.id],
+        })
+        session = self._api('session/start', {'email': 'ghost@b.com'}).json()['data']['session']
+        response = self._api('sbc/finish', {'session': session})
+        self.assertTrue(response.json()['ok'])
+        self.assertEqual(len(self._active_set_ids(first, second)), 2)
+
     def test_карточка_аккаунта_без_ссылки_на_трафик(self):
         account = Account.objects.get(email='a@b.com')
         other = Account.objects.create(email='other@b.com')
@@ -1165,14 +1392,121 @@ class ConsoleTests(TestCase):
         self.assertContains(response, 'Список рынка заменён')
         self.assertTrue(MarketFilter.objects.filter(title='gold').exists())
 
-    def test_сбч_неделя_создаёт_папку(self):
-        response = self.client.post('/farm/sbc/', {
-            'action': 'priority',
-            'name': 'Не собрали приоритет',
+    def _attempt(self, account, name, outcome, reason='', at=None, priority=False):
+        return SbcAttempt.objects.create(
+            account=account,
+            client_event_id='t-%s' % SbcAttempt.objects.count(),
+            sbc_name=name,
+            outcome=outcome,
+            reason=reason,
+            priority=priority,
+            occurred_at=at or timezone.now(),
+        )
+
+    def _send_two_sbc(self):
+        gold = SbcTemplate.objects.create(name='Gold')
+        silver = SbcTemplate.objects.create(name='Silver')
+        folder, first, second = self._folder_with_accounts()
+        self.client.post('/farm/folders/%s/' % folder.id, {
+            'action': 'send_sbc',
+            'sbc_choice': ['%s:1' % gold.id, '%s:0' % silver.id],
         })
-        self.assertEqual(response.status_code, 302)
-        folder = Folder.objects.get(name='Не собрали приоритет')
-        self.assertEqual(folder.filter[-1]['field'], 'priority_sbc_uncollected')
+        return folder, first, second
+
+    def _emails(self, query):
+        rows = self.client.get('/farm/sbc/?%s' % query).context['rows']
+        return [row['account'].email for row in rows]
+
+    def test_сбор_сбч_показывает_кто_не_собрал_и_почему(self):
+        folder, first, second = self._send_two_sbc()
+        self._attempt(first, 'Gold', 'failed', 'солвер не дал решения')
+        self._attempt(first, 'Gold', 'collected')
+        self._attempt(first, 'Silver', 'failed', 'Очки: 60 из 75')
+        self._attempt(second, 'Gold', 'missing', 'не нашёл на хабе')
+        page = self.client.get('/farm/sbc/')
+        self.assertContains(page, 'Очки: 60 из 75')
+        self.assertContains(page, 'Не хватает очков')
+        summary = {row['name']: row for row in page.context['summary']}
+        self.assertEqual(summary['Gold']['collected'], 1)
+        self.assertEqual(summary['Gold']['missing'], 1)
+        self.assertEqual(summary['Gold']['failed'], 0)
+        self.assertEqual(summary['Silver']['waiting'], 1)
+        self.assertEqual([row['account'].email for row in page.context['rows']], ['second@b.com', 'a@b.com'])
+        self.assertContains(page, 'Silver: Заходил, но не дошёл')
+        self.assertEqual(self._emails('mode=none'), ['second@b.com'])
+        self.assertEqual(self._emails('sbc=Gold'), ['second@b.com'])
+        self.assertEqual(self._emails('sbc=Gold&mode=all&state=collected'), ['a@b.com'])
+        self.assertEqual(self._emails('sbc=Gold&sbc=Silver&sort=email'), ['a@b.com', 'second@b.com'])
+        self.assertEqual(self._emails('priority=1'), ['second@b.com'])
+        self.assertEqual(self._emails('reason=score'), ['a@b.com'])
+        self.assertEqual(self._emails('state=collected&reason=score&mode=all'), [])
+        self.assertEqual(self._emails('set=%s&mode=none' % folder.sbc_set_id), ['second@b.com'])
+
+    def test_сбор_сбч_после_повторной_отправки_начинается_заново(self):
+        _folder, first, second = self._send_two_sbc()
+        self._attempt(first, 'Gold', 'collected')
+        page = self.client.post('/farm/sbc/?sort=email', {
+            'action': 'resend',
+            'account_id': [str(first.id)],
+        }, follow=True)
+        self.assertContains(page, 'СБЧ отправлены повторно: 1')
+        self.assertContains(page, 'раньше собрал')
+        self.assertEqual(self._emails('sbc=Gold&mode=none&sort=email'), ['a@b.com', 'second@b.com'])
+        self.assertEqual(self._emails('sbc=Gold&mode=all&state=collected&period=week'), ['a@b.com'])
+
+    def test_сбор_сбч_собирает_папку_и_открывает(self):
+        _folder, first, _second = self._send_two_sbc()
+        url = '/farm/sbc/?sbc=Gold'
+        for expected in ('Не собрали', 'Не собрали (2)'):
+            response = self.client.post(url, {
+                'action': 'folder',
+                'name': 'Не собрали',
+                'account_id': [str(first.id)],
+            })
+            self.assertRedirects(response, url)
+            folder = Folder.objects.get(name=expected)
+            self.assertEqual([item.account_id for item in folder.members.all()], [first.id])
+        self.client.post(url, {'action': 'open', 'account_id': [str(first.id)]})
+        self.assertEqual(AgentCommand.objects.get(action='open').email, 'a@b.com')
+        empty = self.client.post(url, {'action': 'open'}, follow=True)
+        self.assertContains(empty, 'Ничего не выбрано')
+
+    def test_закрытый_список_помнит_сбч_а_снятый_нет(self):
+        _folder, first, second = self._send_two_sbc()
+        session = self._api('session/start', {'email': 'a@b.com', 'ea_account_id': 1}).json()['data']['session']
+        self._api('sbc/finish', {'session': session})
+        SbcSetItem.objects.all().delete()
+        page = self.client.get('/farm/sbc/?mode=all')
+        self.assertEqual([row['account'].email for row in page.context['rows']], ['a@b.com'])
+        self.assertContains(page, 'Заходил, но не дошёл')
+        self.client.post('/farm/accounts/%s/' % first.id, {'action': 'unassign'})
+        clear_assignment(second)
+        self.assertEqual(resend_sets([second.id]), 0)
+
+    def test_матрица_папки_и_история_аккаунта(self):
+        folder, first, _second = self._send_two_sbc()
+        self._attempt(first, 'Gold', 'failed', 'таймаут сдачи')
+        page = self.client.get('/farm/folders/%s/' % folder.id)
+        self.assertContains(page, 'title="таймаут сдачи"')
+        self.assertContains(page, '/farm/sbc/?folder=%s' % folder.id)
+        card = self.client.get('/farm/accounts/%s/' % first.id)
+        self.assertContains(card, 'История попыток СБЧ')
+        self.assertContains(card, 'таймаут сдачи')
+
+    def test_событие_сбч_принимает_новые_итоги(self):
+        session = self._api('session/start', {'email': 'a@b.com', 'ea_account_id': 1}).json()['data']['session']
+        events = [
+            {'id': 'e-%s' % outcome, 'type': 'sbc.attempt', 'data': {'name': 'Gold', 'outcome': outcome, 'reason': 'х' * 300}}
+            for outcome in ('missing', 'skipped', 'странный')
+        ]
+        events.append({'id': 'e-empty', 'type': 'sbc.attempt', 'data': {'outcome': 'failed'}})
+        data = self._api('events/push', {'session': session, 'events': events}).json()['data']
+        self.assertEqual(data['accepted'], ['e-missing', 'e-skipped', 'e-странный'])
+        self.assertEqual(data['rejected'], [{'id': 'e-empty', 'code': 'bad_request'}])
+        self.assertEqual(
+            list(SbcAttempt.objects.order_by('id').values_list('outcome', flat=True)),
+            ['missing', 'skipped', 'failed'],
+        )
 
     def test_экран_ошибок_открывается(self):
         response = self.client.get('/farm/errors/')

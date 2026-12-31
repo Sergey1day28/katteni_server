@@ -1,6 +1,10 @@
+import logging
+
 from django.utils import timezone
 
-from farm_core.models import AgentCommand, Worker
+from farm_core.models import Account, AgentCommand, Worker
+
+logger = logging.getLogger(__name__)
 
 
 def enqueue_open(worker, email, run=None, entry=None):
@@ -70,6 +74,24 @@ def cancel_pending(worker=None, run=None):
     if run is not None:
         query = query.filter(run=run)
     return query.update(state=AgentCommand.STATE_CANCELLED, finished_at=timezone.now())
+
+
+def open_accounts(account_ids):
+    worker = default_worker()
+    if worker is None:
+        return False, 'ПК выключен'
+    by_id = {account.id: account for account in Account.objects.filter(id__in=account_ids)}
+    opened = []
+    for account_id in account_ids:
+        account = by_id.get(account_id)
+        email = (account.email or '').strip() if account else ''
+        if email:
+            enqueue_open(worker, email)
+            opened.append(email)
+    if not opened:
+        return False, 'Нет email для открытия'
+    logger.info('Открытие аккаунтов с пульта: %s', opened)
+    return True, 'Команда open поставлена: %s' % ', '.join(opened)
 
 
 def default_worker():

@@ -5,7 +5,7 @@
 {% if message %}<div class="msg">{{ message }}</div>{% endif %}
 
 <h2>Шаблоны СБЧ</h2>
-<p class="muted">Сюда попадает то, что аккаунт отправил на сервер. Правка рейтинга и флагов пишется в шаблон и доходит до всех наборов, где он лежит. В папку шаблон попадает только через набор.</p>
+<p class="muted">Сюда попадает то, что аккаунт отправил на сервер. Правка рейтинга и флагов пишется в шаблон и доходит до всех наборов, где он лежит. Назначить СБЧ папке можно на странице папки или через набор.</p>
 <form method="post" class="row">
   {% csrf_token %}
   <label>Новый набор <input name="name"></label>
@@ -66,6 +66,7 @@
     <p class="warn">Сейчас в наборах приоритет разный. Сохранение запишет одно значение во все.</p>
     {% endif %}
     <p><label>макс. рейтинг решателя <input class="tiny" type="number" name="maxRatingForSolver" min="0" max="99" value="{{ template_editor.view.max_rating }}"></label></p>
+    <p><label>превышение кристалов <input class="tiny" type="number" name="crystalOverflow" min="0" max="9999" value="{{ template_editor.view.crystal_overflow }}"></label></p>
     {% if template_editor.view.player %}
     <p><label>сколько раз за сутки <input class="tiny" type="number" name="timesPerDay" min="0" max="99" value="{{ template_editor.view.times_per_day }}"></label></p>
     {% endif %}
@@ -117,10 +118,14 @@
       <form method="post" class="row">
         {% csrf_token %}
         <input type="hidden" name="sbc_set_id" value="{{ row.set.id }}">
+        {% if row.set.own_folder %}
+        <span class="muted">список папки <a href="{% url 'farm-folder' row.set.own_folder.id %}">{{ row.set.own_folder.name }}</a></span>
+        {% else %}
         <select name="folder_id">
           {% for folder in folders %}<option value="{{ folder.id }}">{{ folder.name }}</option>{% endfor %}
         </select>
         <button name="action" value="attach_set">Привязать к папке</button>
+        {% endif %}
         <button class="btn-danger" name="action" value="clear_set">Снять со всех аккаунтов</button>
       </form>
     </td>
@@ -208,6 +213,7 @@
       {% endfor %}
     </div>
     <p><label>макс. рейтинг решателя <input class="tiny" type="number" name="maxRatingForSolver" min="0" max="99" value="{{ editor.view.max_rating }}"></label></p>
+    <p><label>превышение кристалов <input class="tiny" type="number" name="crystalOverflow" min="0" max="9999" value="{{ editor.view.crystal_overflow }}"></label></p>
     {% if editor.view.player %}
     <p><label>сколько раз за сутки <input class="tiny" type="number" name="timesPerDay" min="0" max="99" value="{{ editor.view.times_per_day }}"></label></p>
     {% endif %}

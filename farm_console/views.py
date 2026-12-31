@@ -6,7 +6,7 @@ from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.conf import settings
-from django.db.models import Count, Q
+from django.db.models import Count
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.dateparse import parse_date
@@ -14,7 +14,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
 from farm_core.account_proxy import save_account_egress
-from farm_core.agent_queue import enqueue_close, enqueue_open, enqueue_stop_chrome
+from farm_core.agent_queue import enqueue_close, enqueue_open, enqueue_stop_chrome, open_accounts
 from farm_core.catalog_forms import (
     add_template_to_set,
     add_templates_to_set,
@@ -42,9 +42,14 @@ from farm_core.folder_filter import (
     add_members,
     conditions_from_keys,
     default_filter,
-    filter_template,
     folder_accounts,
     search_accounts,
+)
+from farm_core.folder_sbc import (
+    folder_sbc_view,
+    parse_sbc_choice,
+    save_folder_sbc,
+    send_folder_sbc,
 )
 from farm_core.csv_import import import_csv
 from farm_core.day_report import day_totals, load_day
@@ -80,6 +85,7 @@ from farm_core.models import (
     Worker,
 )
 from farm_core.sbc import attach_folder_sets, attach_week_sbc, clear_assignment, clear_set_assignments
+from farm_core.sbc_progress import attempt_history, load_progress, progress_matrix
 from farm_core.workers import ensure_configured_worker
 from farm_site.settings import LOCAL_SETTINGS_PATH, load_local_settings
 
@@ -178,6 +184,10 @@ def folder_page(request, folder_id):
             folder.members.all().delete()
             logger.info('Состав папки %s очищен: снято %s', folder.name, count)
             message = 'Снято с папки: %s' % count
+        elif action == 'save_sbc':
+            message = save_folder_sbc(folder, parse_sbc_choice(request.POST.getlist('sbc_choice')))
+        elif action == 'send_sbc':
+            message = send_folder_sbc(folder, parse_sbc_choice(request.POST.getlist('sbc_choice')))
         elif action == 'delete':
             run = folder.runs.filter(state=FolderRun.STATE_ACTIVE).first()
             if run:
@@ -205,6 +215,8 @@ def folder_page(request, folder_id):
         'recent_runs': recent_runs,
         'message': message,
         'modes_preview': modes_preview(folder.modes),
+        'folder_sbc': folder_sbc_view(folder, members),
+        'sbc_matrix': progress_matrix(members, load_progress([account.id for account in members])),
         'filter_presets': FILTER_PRESETS,
         'searched': searched,
     })
@@ -456,34 +468,9 @@ def accounts_search(request):
 @login_required
 @require_POST
 def accounts_open(request):
-    worker = Worker.objects.filter(enabled=True).order_by('id').first()
-    if worker is None:
-        return JsonResponse({'ok': False, 'message': 'ПК выключен'})
-    raw_ids = request.POST.getlist('account_id')
-    ids = []
-    for value in raw_ids:
-        try:
-            ids.append(int(value))
-        except (TypeError, ValueError):
-            continue
-    by_id = {account.id: account for account in Account.objects.filter(id__in=ids)}
-    opened = []
-    for account_id in ids:
-        account = by_id.get(account_id)
-        if account is None:
-            continue
-        email = (account.email or '').strip()
-        if not email:
-            continue
-        enqueue_open(worker, email)
-        opened.append(email)
-    if not opened:
-        return JsonResponse({'ok': False, 'message': 'Нет email для открытия'})
-    logger.info('Открытие аккаунтов с пульта: %s', opened)
-    return JsonResponse({
-        'ok': True,
-        'message': 'Команда open поставлена: %s' % ', '.join(opened),
-    })
+    ids = [int(value) for value in request.POST.getlist('account_id') if value.isdecimal()]
+    opened, message = open_accounts(ids)
+    return JsonResponse({'ok': opened, 'message': message})
 
 
 @login_required
@@ -593,6 +580,8 @@ def account_page(request, account_id):
         'account': account,
         'assignment': assignment,
         'folder_sets': account.folder_sets,
+        'sbc_cells': load_progress([account.id])[account.id],
+        'sbc_history': attempt_history(account),
         'week_rows': week_rows,
         'today': today,
         'day_row': day_row,
@@ -681,9 +670,12 @@ def filters_page(request):
         if action == 'attach_set':
             folder = get_object_or_404(Folder, id=request.POST.get('folder_id'))
             sbc_set = get_object_or_404(SbcSet, id=request.POST.get('sbc_set_id'))
-            folder.sbc_set = sbc_set
-            folder.save(update_fields=['sbc_set'])
-            message = 'Набор «%s» привязан к папке «%s»' % (sbc_set.name, folder.name)
+            if sbc_set.own_folder_id and sbc_set.own_folder_id != folder.id:
+                message = 'Набор «%s» — список другой папки, привязать его нельзя' % sbc_set.name
+            else:
+                folder.sbc_set = sbc_set
+                folder.save(update_fields=['sbc_set'])
+                message = 'Набор «%s» привязан к папке «%s»' % (sbc_set.name, folder.name)
         elif action == 'clear_set':
             sbc_set = get_object_or_404(SbcSet, id=request.POST.get('sbc_set_id'))
             count = clear_set_assignments(sbc_set)
@@ -793,45 +785,6 @@ def filters_page(request):
 
 
 @login_required
-@require_http_methods(['GET', 'POST'])
-def sbc_week_page(request):
-    message = ''
-    week = timezone.now() - timedelta(days=7)
-    if request.method == 'POST':
-        action = request.POST.get('action')
-        extra = request.POST.get('extra') or ''
-        applied = filter_template(action, extra)
-        if applied is None:
-            message = 'Не вышло создать папку: нужно имя СБЧ или число'
-        else:
-            name = request.POST.get('name') or _sbc_folder_name(action, extra)
-            modes = default_folder_modes()
-            folder = Folder.objects.create(
-                name=name,
-                filter=applied,
-                refresh_on_start=True,
-                modes=modes,
-                modes_text=modes_to_text(modes),
-            )
-            return redirect('farm-folder', folder_id=folder.id)
-    names = (
-        SbcAttempt.objects.filter(occurred_at__gte=week)
-        .values('sbc_name', 'priority')
-        .annotate(
-            collected=Count('id', filter=Q(outcome=SbcAttempt.OUTCOME_COLLECTED)),
-            failed=Count('id', filter=Q(outcome=SbcAttempt.OUTCOME_FAILED)),
-            accounts=Count('account', distinct=True),
-        )
-        .order_by('-priority', 'sbc_name')
-    )
-    return render(request, 'farm_console/sbc_week.html', {
-        'names': names,
-        'message': message,
-        'has_data': SbcAttempt.objects.filter(occurred_at__gte=week).exists(),
-    })
-
-
-@login_required
 def errors_page(request):
     now = timezone.now()
     week = now - timedelta(days=7)
@@ -920,8 +873,13 @@ def _account_day(account, day):
         for item in DailyMetric.objects.filter(account=account, date=day)
     }
     attempts = list(SbcAttempt.objects.filter(account=account, occurred_at__date=day))
-    collected = [item.sbc_name for item in attempts if item.outcome == SbcAttempt.OUTCOME_COLLECTED]
-    failed = [item.sbc_name for item in attempts if item.outcome == SbcAttempt.OUTCOME_FAILED]
+    collected = list(dict.fromkeys(
+        item.sbc_name for item in attempts if item.outcome == SbcAttempt.OUTCOME_COLLECTED
+    ))
+    failed = list(dict.fromkeys(
+        item.sbc_name for item in attempts
+        if item.outcome == SbcAttempt.OUTCOME_FAILED and item.sbc_name not in collected
+    ))
     opened = (
         RunEntry.objects.filter(account=account, closed_at__date=day)
         .select_related('run', 'run__folder')
@@ -967,16 +925,6 @@ def _replace_market(raw):
     listing.version += 1
     listing.save(update_fields=['version', 'updated_at'])
     return 'Список рынка заменён, версия %s' % listing.version
-
-
-def _sbc_folder_name(action, extra):
-    if action == 'priority':
-        return 'Не собрали приоритет'
-    if action == 'sbc_name':
-        return 'Не собрали %s' % extra
-    if action == 'nonpriority':
-        return 'Неприоритет меньше %s' % (extra or '3')
-    return 'Папка СБЧ'
 
 
 def _positive_minutes(raw, default):

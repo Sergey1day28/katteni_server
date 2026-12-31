@@ -43,6 +43,7 @@ MODE_TITLES = {
     'Сбросить запросы в': 'resetRequests',
     'Использовать продаваемых бронзовых за двести для сбч': 'useBronze200ForSbc',
     'Открыть бронзовые паки из магазина': 'openBronzePacksFromStore',
+    'Открывать паки после каждого собранного СБЧ': 'openPackAfterEachSbc',
 }
 
 

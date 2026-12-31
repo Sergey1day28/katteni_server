@@ -1,6 +1,5 @@
 from datetime import timedelta
 
-from django.db.models import Max
 from django.utils import timezone
 
 from farm_core.models import (
@@ -274,25 +273,14 @@ def _read_priority_uncollected(account, now, value):
 
 
 def _priority_failed_open(account, week):
-    names = (
-        SbcAttempt.objects.filter(account=account, priority=True, occurred_at__gte=week)
-        .values('sbc_name')
-        .annotate(last_at=Max('occurred_at'))
+    tried = SbcAttempt.objects.filter(
+        account=account,
+        occurred_at__gte=week,
+        outcome__in=(SbcAttempt.OUTCOME_COLLECTED, SbcAttempt.OUTCOME_FAILED),
     )
-    for row in names:
-        last = (
-            SbcAttempt.objects.filter(
-                account=account,
-                priority=True,
-                sbc_name=row['sbc_name'],
-                occurred_at=row['last_at'],
-            )
-            .order_by('-id')
-            .first()
-        )
-        if last is not None and last.outcome == SbcAttempt.OUTCOME_FAILED:
-            return True
-    return False
+    failed = tried.filter(priority=True, outcome=SbcAttempt.OUTCOME_FAILED)
+    collected = tried.filter(outcome=SbcAttempt.OUTCOME_COLLECTED)
+    return failed.exclude(sbc_name__in=collected.values('sbc_name')).exists()
 
 
 def _priority_assigned_without_collected(account, week):
@@ -354,7 +342,7 @@ def _read_nonpriority_collected_lt(account, now, value):
         priority=False,
         outcome=SbcAttempt.OUTCOME_COLLECTED,
         occurred_at__gte=week,
-    ).count()
+    ).exclude(reason=SbcAttempt.REASON_DONE_ON_HUB).count()
     return count, True
 
 

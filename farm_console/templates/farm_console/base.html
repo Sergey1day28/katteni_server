@@ -105,6 +105,8 @@
     }
     .badge.ok { background: var(--ok-bg); color: var(--ok); }
     .badge.warn { background: var(--warn-bg); color: var(--warn); }
+    .badge.danger { background: var(--danger-bg); color: var(--danger); }
+    .badge.muted { background: #232a38; color: var(--muted); }
     input, select, textarea, button {
       font: inherit;
       color: var(--text);
@@ -310,7 +312,7 @@
   <a href="{% url 'farm-accounts' %}"{% if request.resolver_match.url_name == 'farm-accounts' or request.resolver_match.url_name == 'farm-account' %} class="is-active"{% endif %}>Аккаунты</a>
   <a href="{% url 'farm-day' %}"{% if request.resolver_match.url_name == 'farm-day' %} class="is-active"{% endif %}>За сутки</a>
   <a href="{% url 'farm-filters' %}"{% if request.resolver_match.url_name == 'farm-filters' %} class="is-active"{% endif %}>Фильтры</a>
-  <a href="{% url 'farm-sbc-week' %}"{% if request.resolver_match.url_name == 'farm-sbc-week' %} class="is-active"{% endif %}>СБЧ за неделю</a>
+  <a href="{% url 'farm-sbc' %}"{% if request.resolver_match.url_name == 'farm-sbc' %} class="is-active"{% endif %}>Сбор СБЧ</a>
   <a href="{% url 'farm-errors' %}"{% if request.resolver_match.url_name == 'farm-errors' %} class="is-active"{% endif %}>Ошибки</a>
   <a href="{% url 'farm-import' %}"{% if request.resolver_match.url_name == 'farm-import' %} class="is-active"{% endif %}>Импорт</a>
   {% if user.is_authenticated %}

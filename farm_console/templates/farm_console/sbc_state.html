@@ -1,0 +1,1 @@
+<span class="badge {% if cell.state == 'collected' %}ok{% elif cell.state == 'failed' %}danger{% elif cell.state == 'waiting' %}warn{% else %}muted{% endif %}" title="{{ cell.why }}">{{ cell.state_title }}</span>

@@ -356,6 +356,7 @@ def _apply_template_post(template, post):
     for key, _label in SBC_FLAGS:
         data[key] = post.get(key) == '1'
     data['maxRatingForSolver'] = _int(post.get('maxRatingForSolver'), 0, 0, 99)
+    data['crystalOverflow'] = _int(post.get('crystalOverflow'), 50, 0, 9999)
     player = data.get('kind') == PLAYER_SET_KIND
     current_times = data.get('timesPerDay')
     if current_times is None:
@@ -478,6 +479,7 @@ def _template_view(template, exclude_set_id=None):
         ],
         'priority_mixed': any(flags) and not all(flags),
         'max_rating': _int(data.get('maxRatingForSolver'), 0, 0, 99),
+        'crystal_overflow': _int(data.get('crystalOverflow'), 50, 0, 9999),
         'times_per_day': _int(
             data.get('timesPerDay') if data.get('timesPerDay') is not None else template.times_per_day,
             3,

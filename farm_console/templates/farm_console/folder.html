@@ -56,6 +56,66 @@
     <p class="muted">модов нет</p>
   {% endif %}
 </div>
+<div class="card">
+  <p class="row">
+    <strong>СБЧ папки</strong>
+    {% if folder_sbc.set %}<span>сейчас на аккаунтах: {{ folder_sbc.assigned }} из {{ members|length }}</span>{% endif %}
+    <a href="{% url 'farm-filters' %}">Настройки СБЧ</a>
+  </p>
+  {% if folder_sbc.set and not folder_sbc.own %}
+  <p class="muted">Привязан набор «{{ folder_sbc.set.name }}». Если изменить список здесь, у папки появится свой, а «{{ folder_sbc.set.name }}» останется прежним.</p>
+  {% endif %}
+  {% if folder_sbc.rows %}
+  <form method="post">
+    {% csrf_token %}
+    <div class="table-wrap">
+    <table>
+      <tr><th>СБЧ</th><th>Назначить</th></tr>
+      {% for row in folder_sbc.rows %}
+      <tr>
+        <td>{{ row.template.name }}</td>
+        <td>
+          <select name="sbc_choice" aria-label="{{ row.template.name }}">
+            <option value="">нет</option>
+            <option value="{{ row.template.id }}:1"{% if row.chosen and row.priority %} selected{% endif %}>приоритет</option>
+            <option value="{{ row.template.id }}:0"{% if row.chosen and not row.priority %} selected{% endif %}>не приоритет</option>
+          </select>
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+    </div>
+    <p class="muted">«Отправить» сохраняет список и ставит его всем аккаунтам папки, в том числе уже собравшим. Прежний список на аккаунте заменяется. Если везде выбрать «нет» и сохранить, СБЧ снимутся с папки и её аккаунтов.</p>
+    <div class="row">
+      <button class="btn-primary" name="action" value="send_sbc">Отправить на все аккаунты ({{ members|length }})</button>
+      <button name="action" value="save_sbc">Только сохранить</button>
+    </div>
+  </form>
+  {% else %}
+  <p class="muted">Шаблонов нет. Они появятся, когда аккаунт отправит СБЧ на сервер.</p>
+  {% endif %}
+</div>
+{% if sbc_matrix.columns %}
+<div class="card">
+  <p class="row">
+    <strong>Сбор СБЧ</strong>
+    <a href="{% url 'farm-sbc' %}?folder={{ folder.id }}&amp;mode=all">Отбор и причины</a>
+  </p>
+  <div class="table-wrap">
+  <table>
+    <tr><th>Аккаунт</th>{% for name in sbc_matrix.columns %}<th>{{ name }}</th>{% endfor %}</tr>
+    {% for row in sbc_matrix.rows %}
+    <tr>
+      <td><a href="{% url 'farm-account' row.account.id %}">{{ row.account }}</a></td>
+      {% for cell in row.cells %}
+      <td>{% if cell %}{% include "farm_console/sbc_state.html" %}{% else %}<span class="muted">—</span>{% endif %}</td>
+      {% endfor %}
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+</div>
+{% endif %}
 <div class="card" id="folder-search" data-search-url="{% url 'farm-folder-search' folder.id %}">
   {% csrf_token %}
   <p class="muted">Выбор аккаунтов</p>
