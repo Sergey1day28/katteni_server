@@ -3,7 +3,6 @@ import logging
 from datetime import timedelta
 from uuid import UUID
 
-import pyotp
 from django.conf import settings
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
@@ -11,6 +10,7 @@ from django.utils.dateparse import parse_date, parse_datetime
 from farm_core.account_proxy import proxy_payload
 from farm_core.circle import confirm_opened, finish_entry, stop_run, _active_entry
 from farm_core.event_log import log_event
+from farm_core.login_secret import totp_code
 from farm_core.metrics import put_daily_metric
 from farm_core.mode_labels import normalize_modes
 from farm_core.models import (
@@ -133,15 +133,13 @@ def session_bind(body):
     return {'account': {'id': account.id, 'known': True}}
 
 
-def session_credentials(body):
+def session_credentials(body, client_ip=''):
     session = _session(body)
-    if session.run_entry_id is None:
-        raise ApiError('not_in_run', 'Учётные данные только для круга')
-    if session.credentials_reads >= 3:
-        raise ApiError('rate_limited', 'Слишком часто запрашивают вход')
-    session.credentials_reads += 1
+    if session.run_entry_id is None and client_ip not in ('127.0.0.1', '::1'):
+        raise ApiError('not_in_run', 'Учётные данные без круга только с этого компьютера')
+    _count_credentials_read(session)
     account = session.account or _find_account(body.get('ea_account_id'), session.email)
-    fields = ['credentials_reads', 'last_seen_at']
+    fields = ['credentials_reads', 'credentials_window_at', 'last_seen_at']
     if account is not None and session.account_id is None:
         session.account = account
         fields.append('account')
@@ -151,7 +149,7 @@ def session_credentials(body):
         secret = AccountLoginSecret.objects.filter(account=account).first()
     return {
         'email': session.email or (account.email if account is not None else ''),
-        'code_ea': _code_ea(secret),
+        'code_ea': totp_code(secret),
         'ea_password': (secret.ea_password if secret is not None else '') or '',
     }
 
@@ -675,17 +673,17 @@ def _snipe_if_newer(account, client_version):
     return {'payload': doc.payload, 'version': doc.version}
 
 
-def _code_ea(secret):
-    if secret is None:
-        return ''
-    seed = (secret.totp_seed or '').strip()
-    if not seed:
-        return ''
-    try:
-        return pyotp.TOTP(seed).now()
-    except Exception:
-        logging.info('Не удалось посчитать код входа по TOTP')
-        return ''
+def _count_credentials_read(session):
+    """Окно лимита: сессия без круга живёт долго, счётчик на всю сессию её бы запер."""
+    now = timezone.now()
+    window = timedelta(seconds=getattr(settings, 'CREDENTIALS_WINDOW_SEC', 600))
+    started = session.credentials_window_at
+    if started is None or now - started >= window:
+        session.credentials_window_at = now
+        session.credentials_reads = 0
+    if session.credentials_reads >= getattr(settings, 'CREDENTIALS_READS_MAX', 10):
+        raise ApiError('rate_limited', 'Слишком часто запрашивают вход')
+    session.credentials_reads += 1
 
 
 def _sbc_item(template, priority):

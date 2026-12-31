@@ -16,6 +16,17 @@
   <p class="muted">Колонки email, totp и password. Без колонки email — как лист «Акки ЕА»: A почта, G пароль, K TOTP; колонка Name с почтой в ячейках читается так же. Прокси — колонка proxy или четвёрка proxy_web, proxy_port, proxy_log, proxy_pass. Пустая ячейка пароля и пустой прокси уже записанное не затирают. Строка заголовка в базу не попадает. В email пишется только значение с @. EA id допишется при первом входе в профиль. Пароль на пульте не показывается.</p>
   <button type="submit" class="btn-primary">Импортировать CSV</button>
 </form>
+<h2>Данные для входа</h2>
+{% if login_gaps %}
+<p>Бот не сможет войти сам, аккаунтов: {{ login_gaps|length }}. Забаненные не считаются.</p>
+<ul>
+  {% for item in login_gaps %}
+  <li>{{ item.email }} — {{ item.missing }}</li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="ok">Пароль и TOTP есть у всех аккаунтов.</p>
+{% endif %}
 {% if report %}
 <p>Последний отчёт {{ report.created_at }} · {{ report.source_path }}: {{ report.summary }}</p>
 {% if report.unresolved %}

@@ -54,6 +54,7 @@ from farm_core.folder_sbc import (
 from farm_core.csv_import import import_csv
 from farm_core.day_report import day_totals, load_day
 from farm_core.legacy_import import import_legacy
+from farm_core.login_secret import login_gaps
 from farm_core.mode_catalog import (
     default_folder_modes,
     editor_state,
@@ -657,6 +658,7 @@ def import_page(request):
     return render(request, 'farm_console/import.html', {
         'report': report,
         'message': message,
+        'login_gaps': login_gaps(),
     })
 
 

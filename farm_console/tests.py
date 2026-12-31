@@ -1654,6 +1654,27 @@ class ConsoleTests(TestCase):
         self.assertEqual(run.modes, folder.modes)
         self.assertIn('collectSBC', [item['key'] for item in run.modes])
 
+    def test_импорт_показывает_кому_не_хватает_данных_входа(self):
+        Account.objects.all().delete()
+        uploaded = SimpleUploadedFile(
+            'accs.csv',
+            b'email,totp,password\n'
+            b'full@x.com,JBSW Y3DP EHPK 3PXP,secret-pass\n'
+            b'nopass@x.com,JBSWY3DPEHPK3PXP,\n'
+            b'badtotp@x.com,not-base32!,secret-pass\n',
+            content_type='text/csv',
+        )
+        self.client.post('/farm/import/', {'csv_file': uploaded})
+        Account.objects.create(email='empty@x.com')
+        Account.objects.create(email='banned@x.com', ban=True)
+        page = self.client.get('/farm/import/')
+        self.assertContains(page, 'nopass@x.com — нет пароля')
+        self.assertContains(page, 'badtotp@x.com — TOTP не читается')
+        self.assertContains(page, 'empty@x.com — нет пароля, нет TOTP')
+        self.assertNotContains(page, 'full@x.com')
+        self.assertNotContains(page, 'banned@x.com')
+        self.assertNotContains(page, 'secret-pass')
+
     def test_импорт_csv_с_экрана(self):
         page = self.client.get('/farm/import/')
         self.assertContains(page, 'type="file"')

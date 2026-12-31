@@ -1,9 +1,11 @@
 import json
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 import pyotp
 from django.test import TestCase
+from django.utils import timezone
 
 from farm_core.folder_filter import default_filter, replace_members
 from farm_core.models import (
@@ -11,6 +13,7 @@ from farm_core.models import (
     AccountDailySummary,
     AccountLoginSecret,
     AccountProxy,
+    BotSession,
     DailyAction,
     DailyMetric,
     Folder,
@@ -338,6 +341,52 @@ class ApiV1Tests(TestCase):
         self.assertEqual(response.json()['data']['email'], 'csv@x.com')
         self.assertEqual(response.json()['data']['ea_password'], 'secret-pass')
         self.assertTrue(pyotp.TOTP(seed).verify(response.json()['data']['code_ea'], valid_window=1))
+
+    def _start_session_without_run(self, email):
+        started = self._post('session/start', {
+            'email': email,
+            'client': {'engine': 'core-v2', 'version': '1', 'known_modes': []},
+        })
+        self.assertIsNone(started.json()['data']['run'])
+        return started.json()['data']['session']
+
+    def test_credentials_без_круга_с_этого_компьютера(self):
+        seed = 'JBSWY3DPEHPK3PXP'
+        AccountLoginSecret.objects.create(
+            account=self.account,
+            totp_seed='JBSW Y3DP EHPK 3PXP',
+            ea_password='secret-pass',
+        )
+        session = self._start_session_without_run('a@b.com')
+        response = self._post('session/credentials', {'session': session})
+        self.assertTrue(response.json()['ok'], response.json())
+        self.assertEqual(response.json()['data']['ea_password'], 'secret-pass')
+        self.assertTrue(pyotp.TOTP(seed).verify(response.json()['data']['code_ea'], valid_window=1))
+
+    def test_credentials_без_круга_с_чужого_ip_отказ(self):
+        AccountLoginSecret.objects.create(account=self.account, ea_password='secret-pass')
+        session = self._start_session_without_run('a@b.com')
+        response = self.client.post(
+            '/api/v1/session/credentials',
+            data=json.dumps({'session': session}),
+            content_type='application/json',
+            REMOTE_ADDR='192.168.1.50',
+        )
+        self.assertFalse(response.json()['ok'])
+        self.assertEqual(response.json()['error']['code'], 'not_in_run')
+        self.assertNotIn('secret-pass', response.content.decode('utf-8'))
+
+    def test_credentials_лимит_снимается_через_окно(self):
+        session = self._start_session_without_run('a@b.com')
+        with self.settings(CREDENTIALS_READS_MAX=2, CREDENTIALS_WINDOW_SEC=600):
+            for _step in range(2):
+                self.assertTrue(self._post('session/credentials', {'session': session}).json()['ok'])
+            refused = self._post('session/credentials', {'session': session})
+            self.assertEqual(refused.json()['error']['code'], 'rate_limited')
+            BotSession.objects.filter(id=session).update(
+                credentials_window_at=timezone.now() - timedelta(seconds=601),
+            )
+            self.assertTrue(self._post('session/credentials', {'session': session}).json()['ok'])
 
     def test_трафик_один_id_и_ноль_байт(self):
         session = self._start_run_session('a@b.com', 10011)

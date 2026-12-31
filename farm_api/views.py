@@ -69,6 +69,8 @@ def api_v1(request, route):
     try:
         if route == 'events/push':
             data = events_push(body, _client_ip(request))
+        elif route == 'session/credentials':
+            data = session_credentials(body, _client_ip(request))
         else:
             data = handler(body)
     except ApiError as error:

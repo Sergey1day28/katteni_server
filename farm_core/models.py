@@ -486,3 +486,4 @@ class BotSession(models.Model):
     finish_reason = models.CharField(max_length=32, blank=True)
     finish_action = models.CharField(max_length=32, blank=True)
     credentials_reads = models.IntegerField(default=0)
+    credentials_window_at = models.DateTimeField(null=True, blank=True)
